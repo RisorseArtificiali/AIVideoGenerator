@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from manim import *
+from PIL import Image
 
 from videogen import config as video_config
 from videogen import langs, paths, speech, style
@@ -342,6 +343,14 @@ def _letters(word: str) -> str:
     return "".join(character for character in word.lower() if character.isalnum())
 
 
+def _phrase_start(words: list, target: list) -> float | None:
+    """The start of the first run of timed words that reads as `target` (in letters), or None."""
+    for index in range(len(words) - len(target) + 1):
+        if [_letters(word[2]) for word in words[index:index + len(target)]] == target:
+            return float(words[index][0])
+    return None
+
+
 class BeatTrack:
     """The narration clips of one scene: their length, and the time of each word."""
 
@@ -355,24 +364,41 @@ class BeatTrack:
         self.keys = [beat.key for beat in self.beats]
         self.durations = {}
         self.words = {}
+        self.entries = {}
+        self.shown = {}
         for beat in self.beats:
             entry = data["beats"].get(beat.key)
             if entry is None or entry.get("text") != beat.text:
                 raise RuntimeError(f"The voice clip of {scene_key}/{beat.key} is older than its text. Do: videogen tts")
             self.durations[beat.key] = float(entry["dur"])
             self.words[beat.key] = entry.get("words", [])
+            self.entries[beat.key] = entry
         self.hash = track_hash(script, scene_key, data)
         self.cursor = 0
 
+    def _tokens(self, key: str) -> list:
+        """The words of clip `key` as the subtitles show them: the tokens of the script, each one
+        from its first word of the voice to its last, when a rule of spoken_rules.py reads one
+        token in several words ("pom.xml" read "pom dot xml"). Without a rule, they are the
+        words of the voice."""
+        if key not in self.shown:
+            from videogen.cli import subtitle_words   # here, not at the top: the command line imports this module
+            self.shown[key] = subtitle_words(self.entries.get(key, {}))
+        return self.shown[key]
+
     def spoken_at(self, key: str, phrase: str) -> float:
-        """Seconds from the start of clip `key` to the first word of `phrase`."""
+        """Seconds from the start of clip `key` to the first word of `phrase`. The phrase is
+        written as in narration.py, or as the voice reads it. When the clip does not say it,
+        the time of its first word, if the clip says that one, else half the clip (and [cue])."""
         words = self.words.get(key, [])
         target = [_letters(word) for word in phrase.split()]
         target = [word for word in target if word]
         if target:
-            for index in range(len(words) - len(target) + 1):
-                if [_letters(word[2]) for word in words[index:index + len(target)]] == target:
-                    return float(words[index][0])
+            found = _phrase_start(words, target)
+            if found is None:
+                found = _phrase_start(self._tokens(key), target)   # the phrase as the script writes it
+            if found is not None:
+                return found
             for word in words:
                 if _letters(word[2]) == target[0]:
                     return float(word[0])
@@ -387,10 +413,24 @@ FRAME_MARGIN = 0.1
 # the template under it. The blocks place their lowest text above this line.
 STAGE_BOTTOM = -2.9
 
+# The defaults of the section `[check]` of video.toml (`config.CheckOptions`).
+COVERS = 0.5          # the fill opacity from which a shape hides the text under it
+VISIBLE = 0.2         # the opacity under which an object is not on the stage
+INSIDE = 0.25         # the part of the box of a text that a line has to cross to be through it
+
+TEXT_TYPES = (Tex, MathTex, Text, MarkupText, SingleStringMathTex)
+NAMES = {
+    "Line": "line", "Arrow": "arrow", "DashedLine": "dashed line", "VMobject": "line",
+    "ArrowTriangleFilledTip": "arrow tip", "ArrowTriangleTip": "arrow tip",
+    "ArrowSquareFilledTip": "arrow tip", "ArrowSquareTip": "arrow tip",
+    "RoundedRectangle": "rounded box", "Rectangle": "box", "Circle": "circle", "Dot": "dot",
+}
+SIDES = (("left", "x"), ("bottom", "y"), ("right", "x"), ("top", "y"))
+
 
 @dataclass(frozen=True)
 class LayoutIssue:
-    kind: str                 # "overlap" or "out-of-frame"
+    kind: str                 # "overlap", "out-of-frame", "in-band", "under-logo", "near-border", "covers", ...
     first: str
     second: str = ""
 
@@ -401,7 +441,21 @@ class LayoutIssue:
             return f'in the subtitle band: "{self.first}"'
         if self.kind == "under-logo":
             return f'under the logo: "{self.first}"'
-        return f'out of frame: "{self.first}"'
+        if self.kind == "near-border":
+            return f"near the border: {self.first}"
+        if self.kind == "in-band-object":
+            return f"in the subtitle band: {self.first}"
+        if self.kind == "under-logo-object":
+            return f"under the logo: {self.first}"
+        if self.kind == "covers":
+            return f'covers the text: {self.first} over "{self.second}"'
+        if self.kind == "crosses":
+            return f'crosses the text: {self.first} through "{self.second}"'
+        if self.kind == "small-text":
+            return f"small text: {self.first} ({self.second})"
+        if self.kind == "out-of-frame":
+            return f'out of frame: "{self.first}"'
+        return f"out of frame: {self.first}"
 
 
 def _text_lines(mobject: Mobject, inside_text: bool, found: list) -> None:
@@ -436,28 +490,287 @@ def overlaps(first: tuple, second: tuple, tolerance: float = 0.05) -> bool:
     return width > 0 and height > 0
 
 
+# ------------------------------------------------------- the objects of the stage
+
+# One object of the stage that is not text, or one line of text.
+#   kind:  "text", "shape" (filled) or "line" (strokes only)
+#   unit:  the child of the mobject of the stage that holds it: the reports of the border, of
+#          the logo and of the band name one object per unit
+#   order: the position in the order in which the camera draws: the higher, the more on top
+
+
+@dataclass
+class _Part:
+    kind: str
+    mobject: Mobject
+    parent: Mobject
+    top: Mobject
+    unit: Mobject
+    name: str
+    order: int
+    box: tuple                 # (left, bottom, right, top)
+    text: str = ""
+    font: float | None = None
+    fill: float = 0.0
+
+
+def _is_text(mobject: Mobject) -> bool:
+    return isinstance(mobject, TEXT_TYPES)
+
+
+def _opacity(mobject: Mobject) -> float:
+    """How visible one primitive is: its fill, or its stroke when it has a width. A mobject
+    that is not a vector shape (the empty object Manim puts on every stage) has neither."""
+    if not isinstance(mobject, VMobject):
+        return 0.0
+    fill = mobject.get_fill_opacity() or 0.0
+    stroke = mobject.get_stroke_opacity() or 0.0 if (mobject.get_stroke_width() or 0.0) > 0 else 0.0
+    return max(fill, stroke)
+
+
+def _visible(mobject: Mobject) -> bool:
+    return any(_opacity(member) >= VISIBLE for member in mobject.get_family())
+
+
+def _box(mobject: Mobject) -> tuple:
+    return (mobject.get_left()[0], mobject.get_bottom()[1], mobject.get_right()[0], mobject.get_top()[1])
+
+
+def _kind(mobject: Mobject) -> str:
+    return NAMES.get(type(mobject).__name__, type(mobject).__name__)
+
+
+def _parts(mobjects) -> list[_Part]:
+    """Every visible object on the stage: the lines of text, the filled shapes and the strokes,
+    with their box and the order in which the camera draws them (the list of the family, sorted
+    by the z index). A text is one object: its glyphs are not shapes. Objects redrawn at each
+    frame are not stable: they are not included."""
+    flat = [member for top in mobjects for member in top.get_family() if len(member.points)]
+    drawn = {id(member): index for index, member in enumerate(sorted(flat, key=lambda member: member.z_index))}
+    parts = []
+
+    def order_of(mobject):
+        positions = [drawn[id(member)] for member in mobject.get_family() if id(member) in drawn]
+        return positions[0] if positions else -1
+
+    def primitive(mobject, parent, top, unit, path):
+        """A shape or a line of its own: the trunk of an arrow, the line of an axis, a box, a rule."""
+        if not len(mobject.points) or not _visible(mobject):
+            return
+        fill = mobject.get_fill_opacity() or 0.0
+        kind = _kind(mobject)
+        name = kind if path == type(mobject).__name__ else f"{kind} in {path}"   # alone on the stage, or in a group
+        parts.append(_Part("shape" if fill >= VISIBLE else "line", mobject, parent, top, unit, name, order_of(mobject),
+                           _box(mobject), fill=fill))
+
+    def walk(mobject, parent, top, unit, path, inside_text):
+        if _is_text(mobject):
+            if not inside_text and _visible(mobject):
+                text = getattr(mobject, "text", None) or getattr(mobject, "tex_string", "")
+                if not isinstance(text, str):
+                    text = " ".join(str(part) for part in text)
+                font = getattr(mobject, "font_size", None)
+                parts.append(_Part("text", mobject, parent, top, mobject, text[:40], order_of(mobject), _box(mobject),
+                                   text[:40], float(font) if isinstance(font, (int, float)) else None))
+            return
+        if not inside_text:
+            primitive(mobject, parent, top, unit, path)
+        for index, child in enumerate(mobject.submobjects):
+            walk(child, mobject, top, unit, f"{path}[{index}]", inside_text)
+
+    for top in mobjects:
+        if top.updaters or not _visible(top):
+            continue
+        name = type(top).__name__
+        if _is_text(top) or not top.submobjects:
+            walk(top, top, top, top, name, False)
+            continue
+        primitive(top, top, top, top, name)   # an arrow or an axis: a line of its own, with a tip or ticks under it
+        for index, child in enumerate(top.submobjects):
+            walk(child, top, top, child, f"{name}[{index}]", False)
+    return parts
+
+
+def _beyond(box: tuple, limits: tuple, side: int) -> bool:
+    """True when a box crosses the limit of one side (0 left, 1 bottom, 2 right, 3 top)."""
+    return box[side] < -limits[side] if side < 2 else box[side] > limits[side]
+
+
+def _extreme(parts: list[_Part], side: int) -> _Part:
+    """The object of a unit that goes furthest towards one side."""
+    return (min if side < 2 else max)(parts, key=lambda part: part.box[side])
+
+
+def _samples(mobject) -> list:
+    """Points along the path of a line, every 0.03 units."""
+    try:
+        count = max(2, int(mobject.get_arc_length() / 0.03) + 1)
+        return [mobject.point_from_proportion(index / (count - 1)) for index in range(count)]
+    except (ValueError, ZeroDivisionError, IndexError):
+        return []
+
+
+def _through(point, box: tuple) -> bool:
+    """True when a point is well inside a box, not on its edge: the line passes through the text."""
+    left, bottom, right, top = box
+    height = top - bottom
+    dx, dy = INSIDE * min(height, right - left), INSIDE * height
+    return left + dx < point[0] < right - dx and bottom + dy < point[1] < top - dy
+
+
+def _stage_issues(parts: list[_Part], width: float, height: float, margin: float, band: float, corner, logo: tuple,
+                  border: float) -> list[LayoutIssue]:
+    """The frame: the lines of text out of it, one on the other, in the band, under the logo; and
+    every other object near the border of the frame, out of it, in the band and under the logo."""
+    frame, near = (width / 2 - margin, height / 2 - margin) * 2, (width / 2 - border, height / 2 - border) * 2
+    issues = []
+    texts = [part for part in parts if part.kind == "text"]
+    for text in texts:
+        left, bottom, right, top = text.box
+        if any(_beyond(text.box, frame, side) for side in range(4)):
+            issues.append(LayoutIssue("out-of-frame", text.text))
+        elif band > 0 and bottom < -height / 2 + band:
+            issues.append(LayoutIssue("in-band", text.text))
+        elif corner and right > corner[0] and top > corner[1]:
+            issues.append(LayoutIssue("under-logo", text.text))
+        elif any(_beyond(text.box, near, side) for side in range(4)):
+            issues.append(LayoutIssue("near-border", f'"{text.text}"'))
+    for index, text in enumerate(texts):
+        for other in texts[index + 1:]:
+            if overlaps(text.box, other.box):
+                issues.append(LayoutIssue("overlap", text.text, other.text))
+    units = {}
+    for part in parts:
+        if part.kind != "text":
+            units.setdefault(id(part.unit), []).append(part)
+    for members in units.values():
+        box = (min(m.box[0] for m in members), min(m.box[1] for m in members),
+               max(m.box[2] for m in members), max(m.box[3] for m in members))
+        out = [side for side in range(4) if _beyond(box, frame, side)]
+        limit = out or [side for side in range(4) if _beyond(box, near, side)]
+        if limit:
+            side = limit[0]
+            issues.append(LayoutIssue("out-of-frame-object" if out else "near-border",
+                                      f"{_extreme(members, side).name} at {SIDES[side][1]} = {box[side]:.2f}"
+                                      f" ({SIDES[side][0]})"))
+        if band > 0 and box[1] < -height / 2 + band:
+            issues.append(LayoutIssue("in-band-object", f"{_extreme(members, 1).name} at y = {box[1]:.2f}"))
+        if logo and overlaps(box, logo, tolerance=0):
+            issues.append(LayoutIssue("under-logo-object", _extreme(members, 2).name))
+    return issues
+
+
+def _strike(mobject: Mobject, boxes: list[tuple]) -> bool:
+    """True when a horizontal line goes from one side of the texts it passes to the other: a
+    strikethrough, drawn on purpose over the words, not a line that crosses them by mistake."""
+    start, end = mobject.get_start(), mobject.get_end()
+    left, right = min(box[0] for box in boxes), max(box[2] for box in boxes)
+    return (abs(start[1] - end[1]) < 0.02 and left - 0.12 <= min(start[0], end[0])
+            and max(start[0], end[0]) <= right + 0.12)
+
+
+def _text_covered_or_crossed(parts: list[_Part], arrows: bool) -> list[LayoutIssue]:
+    """A filled shape drawn over a line of text that is not its own, and a line drawn over a line
+    of text of another object (a line under the text, as a ring under its nodes, hides nothing)."""
+    issues = []
+    texts = [part for part in parts if part.kind == "text"]
+    for shape in (part for part in parts if part.kind == "shape" and part.fill >= COVERS):
+        left, bottom, right, top = shape.box
+        for text in texts:
+            x, y = (text.box[0] + text.box[2]) / 2, (text.box[1] + text.box[3]) / 2
+            own = shape.parent is text.parent or shape.mobject is text.parent or text.mobject is shape.parent
+            if left <= x <= right and bottom <= y <= top and shape.order > text.order and not own:
+                issues.append(LayoutIssue("covers", shape.name, text.text))
+    if arrows:
+        for line in (part for part in parts if part.kind == "line"):
+            points = _samples(line.mobject)
+            hits = []
+            for text in texts:
+                if line.top is text.top or line.order < text.order:
+                    continue   # its own label, as the line of a legend; or under the text
+                if any(_through(point, text.box) for point in points):
+                    hits.append(text)
+            if hits and not _strike(line.mobject, [text.box for text in hits]):
+                issues += [LayoutIssue("crosses", line.name, text.text) for text in hits]
+    return issues
+
+
+def _exempt(part: _Part) -> bool:
+    """An object marked `layout_exempt = True` (a backdrop that must touch the borders of the frame), and
+    what is inside it, is not checked."""
+    node = part.mobject
+    while node is not None:
+        if getattr(node, "layout_exempt", False):
+            return True
+        node = getattr(node, "parent", None)
+    return False
+
+
+def _small_texts(parts: list[_Part], min_font: float) -> list[LayoutIssue]:
+    """The lines of text under `min_font`, one report for each size: a sentence shown word by
+    word, or a ruler of numbers, is a handful of reports, not one per line."""
+    issues = []
+    small = [part for part in parts if part.kind == "text" and part.font is not None
+             and round(part.font, 2) < min_font]   # the sizes carry the noise of the floats: a 17 is a 17
+    for font in dict.fromkeys(round(part.font, 1) for part in small):   # the sizes carry the noise of the floats
+        lines = [part for part in small if round(part.font, 1) == font]
+        if len(lines) == 1:
+            issues.append(LayoutIssue("small-text", f'"{lines[0].text}"', f"size {font:g}"))
+        else:
+            issues.append(LayoutIssue("small-text", ", ".join(f'"{line.text}"' for line in lines[:3]),
+                                      f"size {font:g}, {len(lines)} lines"))
+    return issues
+
+
 def layout_issues(mobjects, width: float | None = None, height: float | None = None, margin: float = FRAME_MARGIN,
-                  band: float = 0.0, corner: tuple | None = None) -> list[LayoutIssue]:
-    """Text that goes out of the frame, lines of text that are one on the other, and (with a
-    `band`) text in the band at the bottom that the project keeps free for its subtitles, and
-    (with a `corner`, the bottom-left point of the logo) text under the logo."""
+                  band: float = 0.0, corner: tuple | None = None, logo: tuple | None = None,
+                  options: video_config.CheckOptions | None = None) -> list[LayoutIssue]:
+    """The problems of the layout at one moment, for the mobjects of the stage.
+
+    The lines of text that go out of the frame, that are one on the other, that (with a `band`)
+    are in the band at the bottom that the project keeps free for its subtitles, and that (with
+    a `corner`, the bottom-left point of the zone of the logo) are under the logo. Then every
+    object on the stage (a box, a card, an arrow, a rule, a table: and the text too):
+    `near the border` when it is closer than `border_margin` to the border of the frame and
+    `out of frame` when it crosses it, `under the logo` when it enters the box of the image of
+    the logo (`logo`, from `logo_box`) plus `logo_margin`, `in the subtitle band` when its
+    lowest point is below the top of the band; `covers the text` when a filled shape drawn
+    over a line of text that is not its own contains its center; `crosses the text` when a line
+    drawn over a line of text of another object passes well inside its box (`arrows`; a line
+    under the text, a strikethrough that spans it, and its own label are fine); and `small text`
+    under `min_font_size`, one report for each size. The options are the section
+    `[check]` of video.toml; without them there is no project, and the objects are reported at
+    the margin `margin` of the frame, as the text."""
     width = config.frame_width if width is None else width
     height = config.frame_height if height is None else height
-    items = text_boxes(mobjects)
-    limit_x, limit_y = width / 2 - margin, height / 2 - margin
-    issues = []
-    for text, (left, bottom, right, top) in items:
-        if left < -limit_x or right > limit_x or bottom < -limit_y or top > limit_y:
-            issues.append(LayoutIssue("out-of-frame", text))
-        elif band > 0 and bottom < -height / 2 + band:
-            issues.append(LayoutIssue("in-band", text))
-        elif corner and right > corner[0] and top > corner[1]:
-            issues.append(LayoutIssue("under-logo", text))
-    for index, (text, box) in enumerate(items):
-        for other_text, other_box in items[index + 1:]:
-            if overlaps(box, other_box):
-                issues.append(LayoutIssue("overlap", text, other_text))
+    options = options or video_config.CheckOptions(border_margin=margin)
+    if logo:
+        air = options.logo_margin
+        logo = (logo[0] - air, logo[1] - air, logo[2] + air, logo[3] + air)
+    parts = [part for part in _parts(mobjects) if not _exempt(part)]
+    issues = _stage_issues(parts, width, height, margin, band, corner, logo, options.border_margin)
+    issues += _text_covered_or_crossed(parts, options.arrows)
+    issues += _small_texts(parts, options.min_font_size)
     return issues
+
+
+def logo_box(config: video_config.VideoConfig, width: float, height: float) -> tuple | None:
+    """The box of the image of the logo in the units of a scene of `width` by `height`:
+    (left, bottom, right, top). None when the project has no logo."""
+    if not config.logo:
+        return None
+    path = (config.root / config.logo).resolve()
+    if not path.is_file():
+        raise LookupError(f"No image: {path}")
+    with Image.open(path) as picture:
+        wide = config.logo_height * picture.width / picture.height
+    unit = height / 1080
+    return (
+        width / 2 - (style.LOGO_MARGIN + wide) * unit,
+        height / 2 - (style.LOGO_MARGIN + config.logo_height) * unit,
+        width / 2 - style.LOGO_MARGIN * unit,
+        height / 2 - style.LOGO_MARGIN * unit,
+    )
 
 
 # ------------------------------------------------------------------------ the scene
@@ -493,9 +806,10 @@ class NarratedScene(Scene):
         self.config = video_config.load(self.root)
         apply_background(self.camera, self.config)
         # The band at the bottom that the project keeps free for its subtitles, in scene units,
-        # and the corner of its logo.
+        # the corner of its logo for the lines of text, and the box of its image for the rest.
         self.band = self.config.subtitle_band * config.frame_height / 1080
         self.corner = style.logo_corner(self.config, config.frame_width, config.frame_height)
+        self.logo = logo_box(self.config, config.frame_width, config.frame_height)
         self.lang = self.config.lang
         self.script = load_script(self.root)
         self.track = BeatTrack(self.script, self.scene_key)
@@ -547,7 +861,8 @@ class NarratedScene(Scene):
         if slack < -0.05:
             print(f"[pace] {self.scene_key}/{key}: the visuals are {-slack:.2f} s longer than the voice clip")
         self.pause(slack)
-        for issue in layout_issues(self.mobjects, band=self.band, corner=self.corner):
+        for issue in layout_issues(self.mobjects, band=self.band, corner=self.corner, logo=self.logo,
+                                   options=self.config.check):
             print(f"[layout] {self.scene_key}/{key}: {issue.describe()}")
         self.timeline.append([key, round(start, 4), round(self.time, 4)])
         self.track.cursor += 1

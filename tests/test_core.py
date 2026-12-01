@@ -181,7 +181,7 @@ def test_parts_of_the_blocks():
 def test_demo_project_loads():
     script = load_script(DEMO)
     assert script.order == ["ch00", "ch01", "ch02", "ch03"]
-    assert script.beat_count == 18
+    assert script.beat_count == 19
     assert script.keys("ch00") == ["a1", "a2"]
     config = video_config.load(DEMO)
     assert config.language == "en" and config.resolved_voice == "en-US-AndrewNeural"

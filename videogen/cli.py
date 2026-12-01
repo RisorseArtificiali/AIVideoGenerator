@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -273,13 +274,43 @@ def _origins(written: list[str], spoken: list[str]) -> list[int] | None:
     return origin
 
 
+_PUNCT = ".,;:!?"
+
+
+def _segmented(written: list[str], spoken: list[str]) -> list[int] | None:
+    """Map the words of the voice service to the tokens of the script when the service gives
+    more words than the tokens and no rule is involved: a written path comes back in pieces
+    ("pom.xml" as "pom", ".", "xml"; "examples/" as "examples", "/"). The words are joined in
+    order, and each token must be equal to the concatenation of its words; a punctuation at the
+    end of the token is tolerated when the service gives it as a word of its own or drops it.
+    When the whole sequence segments cleanly, return for each word the index of its token (as
+    `_origins`); None when it does not."""
+    origin, position = [], 0
+    for index, token in enumerate(written):
+        joined, first = "", position
+        while position < len(spoken) and token.startswith(joined + spoken[position]):
+            joined += spoken[position]
+            position += 1
+        if not _ends_token(joined, token):
+            return None
+        origin += [index] * (position - first)
+    return origin if position == len(spoken) else None
+
+
+def _ends_token(joined: str, token: str) -> bool:
+    """`joined` is the token, or the token without its last character, a punctuation."""
+    return joined == token or (len(token) == len(joined) + 1 and token[:-1] == joined and token[-1] in _PUNCT)
+
+
 def subtitle_words(entry: dict) -> list[tuple[float, float, str]]:
     """The timed words of one beat, for the subtitles: (start, duration, token). The subtitles
     show the tokens of the script as they are written. The voice reads the text after the rules
     of `spoken_rules.py`: a rule can change one token in several words ("GPT-5.6" becomes
     "GPT 5 punto 6"), and the engine gives its own words, usually without the punctuation. A
     token of the script goes from its first word to its last one. When the words of the voice do
-    not correspond to the tokens, the subtitles show the words of the voice."""
+    not correspond to the tokens, the subtitles show the words of the voice. Without a rule, the
+    service can also give a written path in pieces ("pom.xml" as "pom", ".", "xml"): then the
+    words are mapped to the tokens by segmentation (`_segmented`)."""
     words = [(float(start), float(duration), word) for start, duration, word in entry.get("words", [])]
     written = (entry.get("text") or "").split()
     spoken = (entry.get("spoken") or "").split()
@@ -287,6 +318,8 @@ def subtitle_words(entry: dict) -> list[tuple[float, float, str]]:
         origin = _origins(written, spoken)     # the voice read the text after the rules, one word for each token
     elif written == spoken and len(written) == len(words):
         origin = list(range(len(written)))     # no rule changed the tokens, and the voice gives one word for each
+    elif written == spoken and len(words) > len(written):
+        origin = _segmented(written, [word for _start, _duration, word in words])   # a path read in pieces, no rule
     else:
         origin = None                          # the engine gives other words: the subtitles show them
     if origin is None:
@@ -365,12 +398,16 @@ def assembled_film(config, quality: str, script) -> tuple[Path, dict[str, float]
 
 def cmd_sheet(args):
     """One frame at the end of each beat, in contact sheets: to verify the visuals fast. With
-    `--film`, the frames come from the film in `out/`: they show the subtitles."""
+    `--film`, the frames come from the film in `out/`: they show the subtitles. With
+    `--moments`, three frames per beat (0.4 s after its start, the middle, the end) in sheets of
+    three beats, one row for each: the states in the middle of a beat."""
     config = video_config.load(args.root)
     script = load_script(config.root)
     out = config.root / "build" / "sheets" / (f"{args.quality}-film" if args.film else args.quality)
     out.mkdir(parents=True, exist_ok=True)
     width, columns, per_sheet = (768, 3, 9) if args.quality == "l" else (960, 2, 8)
+    if args.moments:
+        columns, per_sheet = 3, 9
     film, starts = assembled_film(config, args.quality, script) if args.film else (None, {})
     for scene in args.scenes or script.order:
         videos = [film] if film else scene_videos(config.root, args.quality, scene)
@@ -379,16 +416,23 @@ def cmd_sheet(args):
             print(f"{scene}: no video at quality '{args.quality}'")
             continue
         actual = json.loads(timeline_path.read_text(encoding="utf-8"))
+        base = starts.get(scene, 0.0)
+        wanted = []                                     # (key of the beat, time of the frame)
+        for key, start, end in actual["beats"]:
+            if args.moments:
+                wanted += [(key, base + start + 0.4), (key, base + (start + end) / 2), (key, base + max(0.0, end - 0.3))]
+            else:
+                wanted.append((key, max(0.0, base + end - 0.3)))
         with tempfile.TemporaryDirectory() as tmp:
             frames = []
-            for key, _start, end in actual["beats"]:
-                stamp = max(0.0, starts.get(scene, 0.0) + end - 0.3)
-                target = Path(tmp) / f"{key}_at_{stamp:05.1f}s.png"
+            for key, stamp in wanted:
+                target = Path(tmp) / f"{key}_at_{stamp:05.1f}s.png"   # the label under the frame: key and time
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{stamp:.3f}", "-i", str(videos[-1]), "-frames:v", "1", "-vf", f"scale={width}:-1", str(target)], check=True)
                 frames.append(target)
             sheets = []
             for index in range(0, len(frames), per_sheet):
-                sheet = out / f"{scene}_{index // per_sheet + 1:02d}.png"
+                number = index // per_sheet + 1
+                sheet = out / (f"{scene}_m_{number:02d}.png" if args.moments else f"{scene}_{number:02d}.png")
                 subprocess.run(
                     ["magick", "montage", "-label", "%t", *map(str, frames[index:index + per_sheet]), "-tile", f"{columns}x",
                      "-geometry", "+6+6", "-background", "#0b0f12", "-fill", "white", "-pointsize", "18", str(sheet)],
@@ -744,6 +788,152 @@ def cmd_sync(args):
     return 0 if not stray else 1
 
 
+CAPITAL_NAME = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\b[A-Z]{3,}\b")
+LINE_CLAUSE = re.compile(r"(?<=[.,:;?!])\s+")     # the end of a clause: a punctuation, then a space ("pom.xml" stays whole)
+SHORT_BEAT, LONG_BEAT = 10, 36                   # words: `lines` reports a beat out of these limits
+
+
+def _video_data(path: Path) -> dict:
+    """The constants of scenes/video_data.py, imported by its path (it is not a package). An
+    empty dict when the file is missing or does not load: the caller says so."""
+    if not path.is_file():
+        return {}
+    spec = importlib.util.spec_from_file_location("video_data", path)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as error:                      # the file is being written: the brief goes on
+        print(f"(scenes/video_data.py does not load: {error})")
+        return {}
+    return {name: value for name, value in vars(module).items() if not name.startswith("_")}
+
+
+def cmd_brief(args):
+    """Print what one chapter needs, and nothing else: its beats, the spoken rules, its rows in
+    the storyboard and the data of its visual notes. For the agents that build or review it."""
+    config = video_config.load(args.root)
+    script = load_script(config.root)
+    chapter = args.chapter
+    if chapter not in script.beats:
+        raise LookupError(f"No chapter '{chapter}' in narration.py. Chapters: {', '.join(script.order)}")
+    number, title = script.chapters[chapter]
+    print(f"{chapter}: {number + '. ' if number else ''}{title}")
+    names = []
+    for beat in script.beats[chapter]:
+        print(f"- {beat.key} ({len(beat.text.split())} words): {beat.text}\n  visual: {beat.visual}")
+        names += [name for name in CAPITAL_NAME.findall(beat.visual) if name not in names]
+    print("\nSpoken rules (spoken_rules.py):" if script.spoken_rules else "\nNo spoken_rules.py.")
+    for pattern, replacement in script.spoken_rules:
+        print(f"- {pattern!r} -> {replacement!r}")
+    storyboard = config.root / "storyboard.md"
+    print(f"\nStoryboard ({storyboard.name}):" if storyboard.is_file() else "\nNo storyboard.md.")
+    if storyboard.is_file():
+        rows = [line.rstrip() for line in storyboard.read_text(encoding="utf-8").splitlines() if line.startswith(f"| {chapter}")]
+        print("\n".join(rows) if rows else f"(no row that begins with '| {chapter}')")
+    print("\nData (scenes/video_data.py):")
+    data_path = config.root / "scenes" / "video_data.py"
+    data = _video_data(data_path)
+    for name in names:
+        if name in data:
+            print(f"- {name} = {data[name]!r}")
+        elif "_" in name:                            # a plain acronym (JSON, RPC) is not a name of the data
+            print(f"- {name}: not in video_data.py" + ("" if data else " (the file is missing)"))
+
+
+def cmd_api(args):
+    """A sheet of the API of the engine: the public functions and classes of videogen.theme and
+    videogen.blocks, the public methods of the classes, with the first line of their docstring.
+    With words, only the names that contain one of them."""
+    import inspect
+
+    from videogen import blocks, theme
+
+    def line(name, member) -> str:
+        try:
+            signature = "" if inspect.isclass(member) and "__init__" not in vars(member) else str(inspect.signature(member))
+        except (TypeError, ValueError):
+            signature = "(...)"
+        signature = re.sub(r"<function <lambda> at 0x[0-9a-f]+>", "<lambda>", signature)
+        signature = re.sub(r"<class '([^']+)'>", r"\1", signature)
+        doc = (inspect.getdoc(member) or "").strip().splitlines()
+        return f"{name}{signature}  # {doc[0].strip() if doc else ''}"
+
+    for module in (theme, blocks):
+        shown = []
+        seen = {}
+        for name, member in vars(module).items():
+            if name.startswith("_") or getattr(member, "__module__", None) != module.__name__:
+                continue
+            if not (inspect.isfunction(member) or inspect.isclass(member)):
+                continue
+            if id(member) in seen:
+                shown.append(f"{name} = {seen[id(member)]}")
+                continue
+            seen[id(member)] = name
+            methods = []
+            if inspect.isclass(member):
+                for method_name, method in vars(member).items():
+                    if method_name.startswith("_") or not (inspect.isfunction(method) or isinstance(method, property)):
+                        continue
+                    target = method.fget if isinstance(method, property) else method
+                    if getattr(target, "__module__", None) != module.__name__:
+                        continue
+                    methods.append((method_name, target))
+            if args.words and not any(word in name for word in args.words) and not any(word in m for m, _t in methods for word in args.words):
+                continue
+            shown.append(line(name, member))
+            shown += ["    " + line(method_name, target) for method_name, target in methods]
+        if shown:
+            print(f"== videogen.{module.__name__.split('.')[-1]}\n" + "\n".join(shown))
+
+
+def cmd_lines(args):
+    """Predict the lines of the subtitles of each beat, before the voice: a line of one word, a
+    short last clause (it joins the next beat), a beat too short or too long. Exits with 1 when
+    there is a problem."""
+    config = video_config.load(args.root)
+    if not config.lang.function_words:
+        print(f"The language '{config.language}' has no function words: the lines of its subtitles cannot be predicted.")
+        return 2
+    script = load_script(config.root)
+    wanted = args.chapters
+    unknown = [chapter for chapter in wanted if chapter not in script.beats]
+    if unknown:
+        print(f"No chapter {', '.join(unknown)} in narration.py.")
+    total, problems, count = 0, 0, 0
+    for scene in script.order:
+        if wanted and scene not in wanted:
+            continue
+        print(f"== {scene}")
+        for beat in script.beats[scene]:
+            tokens = beat.text.split()
+            total += len(tokens)
+            count += 1
+            fake = [(0.3 * index, 0.25, token) for index, token in enumerate(tokens)]   # one word every 0.3 s, no pause
+            cues = subtitles.group_cues(fake, config.lang.function_words)
+            flags = []
+            for _start, _end, line in cues:
+                parts = line.split()
+                if len(parts) == 1 and len(line) < 12:
+                    flags.append(f"line of one word: '{line}'")
+                elif len(parts) == 2 and len(line) < 12:
+                    flags.append(f"short line: '{line}'")
+            last = LINE_CLAUSE.split(beat.text)[-1].strip()
+            if len(last) < 12:
+                flags.append(f"last clause under 12 characters (it joins the next beat): '{last}'")
+            if len(tokens) < SHORT_BEAT:
+                flags.append(f"only {len(tokens)} words")
+            elif len(tokens) > LONG_BEAT:
+                flags.append(f"{len(tokens)} words")
+            print(f"{'  !! ' if flags else '  OK '}{beat.key} ({len(tokens)} w): " + " | ".join(cue[2] for cue in cues))
+            for flag in flags:
+                print(f"        -> {flag}")
+                problems += 1
+    print(f"{count} beats, {total} words, {total / max(count, 1):.1f} words per beat, about {total / 150:.1f} minutes of voice; "
+          f"{problems} problem{'' if problems == 1 else 's'}")
+    return 1 if problems else 0
+
+
 def _add_root(parser):
     parser.add_argument("--root", type=Path, default=None, help="the folder of the video project (default: the nearest video.toml)")
 
@@ -767,10 +957,13 @@ def build_parser() -> argparse.ArgumentParser:
         ("selftest", cmd_selftest, "run the full pipeline on the demo video"),
         ("transcript", cmd_transcript, "transcribe the voice clips offline: verify the pronunciation"),
         ("sync", cmd_sync, "verify that voice and video agree in the film"),
+        ("brief", cmd_brief, "what one chapter needs: its beats, the spoken rules, its rows of the storyboard, its data"),
+        ("api", cmd_api, "the API of the engine: functions, classes and methods with the first line of their docstring"),
+        ("lines", cmd_lines, "predict the lines of the subtitles of each beat, before the voice"),
     ):
         sub = commands.add_parser(name, help=help_text, description=function.__doc__)
         sub.set_defaults(function=function)
-        if name in ("tts", "check", "render", "sheet", "assemble", "script", "extract", "voice-adopt", "transcript", "sync"):
+        if name in ("tts", "check", "render", "sheet", "assemble", "script", "extract", "voice-adopt", "transcript", "sync", "brief", "lines"):
             _add_root(sub)
         if name in ("check", "render", "selftest"):
             sub.add_argument("--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 4) // 4)), help="scenes that render at the same time")
@@ -785,6 +978,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--film", action="store_true",
         help="the frames come from the film in out/, at the quality of --quality: they show the subtitles",
     )
+    commands.choices["sheet"].add_argument(
+        "--moments", action="store_true",
+        help="three frames per beat (0.4 s after its start, the middle, the end) in sheets of three beats: "
+             "the states in the middle of a beat; files <scene>_m_01.png",
+    )
+    commands.choices["brief"].add_argument("chapter", help="the chapter, for example ch03")
+    commands.choices["api"].add_argument("words", nargs="*", help="only the names that contain one of these words")
+    commands.choices["lines"].add_argument("chapters", nargs="*", help="only these chapters, for example ch03 ch04")
     new = commands.choices["new"]
     new.add_argument("folder", help="the folder of the new video project")
     new.add_argument("--title", help="the title of the video (default: the name of the folder)")

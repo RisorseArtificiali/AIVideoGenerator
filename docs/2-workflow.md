@@ -45,6 +45,15 @@ Read the complete text. Look at each figure: the video must redraw the diagrams 
 
 Write `narration.py`: the chapters, and the beats of each chapter. One beat is one or two short sentences, with a note on what is on the screen. For the rules, see [The video project](3-video-project.md).
 
+Write the narration in short clauses, because the subtitles end a line on the punctuation. After the narration, and before the voice, verify it:
+
+```bash
+videogen lines
+videogen lines ch03 ch04
+```
+
+`lines` predicts the lines of the subtitles of each beat from the tokens of the script, with a fake timing. It reports a line of one word, a line of two words under 12 characters, the last clause of a beat under 12 characters (it joins the next beat), and a beat under 10 words or over 30. It exits with the code 1 when there is a problem. Correct the text, then start the command again.
+
 ## Step 4 — Make the voice clips
 
 ```bash
@@ -57,9 +66,22 @@ videogen transcript
 
 `tts` makes only the clips that are new or that changed.
 
+A path written in the narration (`pom.xml`, `examples/`) does not need a rule in `spoken_rules.py` to keep its form in the subtitles. The voice service reads it in pieces, and the engine gives the pieces back to the token. Thus the phrases of `hold_until` can be written with the token of the script. A rule is necessary only when the voice reads a name badly.
+
 ## Step 5 — Write the scenes
 
 Write one file for each chapter in `scenes/`. Use the blocks. For the rules, see [Scenes and blocks](4-scenes.md).
+
+Before an agent reads the files of the project to build or review a chapter, it reads the brief of the chapter and the sheet of the API:
+
+```bash
+videogen brief --root <project> ch03
+videogen api
+videogen api card table
+```
+
+- `brief` prints what one chapter needs, and nothing else: its number and title, each beat with its key, its number of words, its text and its visual note, the rules of `spoken_rules.py`, the rows of `storyboard.md` of the chapter, and the names in capitals of its visual notes with their value from `scenes/video_data.py`.
+- `api` prints the public functions and classes of `videogen.theme` and `videogen.blocks`, and the public methods of the classes: the signature on one line and the first line of the docstring. With words, only the names that contain one of them.
 
 ## Step 6 — Verify the scenes without a video
 
@@ -83,6 +105,15 @@ videogen sheet
 ```
 
 `render --quality l` makes a video at 480p. `sheet` makes contact sheets in `build/sheets/l/`: one frame at the end of each beat. Open and look at each sheet. Correct the scenes, then start Steps 6 and 7 again.
+
+The states in the middle of a beat are where many defects hide: a highlight that passes over a label for a second, an animation that ends in the wrong place. In the loop of correction of a scene, look at them with the moments:
+
+```bash
+videogen sheet --moments ch03
+videogen sheet --moments --film --quality h
+```
+
+`sheet --moments` makes three frames for each beat: 0.4 seconds after its start, the middle, and the end. The sheets have three beats each, one row for each beat, with the key of the beat and the time under each frame. The files are `build/sheets/<quality>/<scene>_m_01.png`, `<scene>_m_02.png`: they do not replace the sheets of the end of the beats. With `--film`, the frames come from the film and show the subtitles.
 
 The preview has the background and the logo, but not the subtitles. Step 8 shows them.
 
