@@ -25,6 +25,10 @@ Read this before Step 0. It explains the reasons of the rules below.
 When your tools can start subagents, use them in the Steps 2, 5 and 6. A video costs a lot of context: the figures, the code of the scenes and the contact sheets are the greater part of it. In subagents, this conversation stays small until the report, and the chapters are made in parallel.
 
 - A subagent knows only its brief, works on one thing (the figures, a chapter) and returns a short report. It does not ask the user.
+- **At most four agents at a time**, builders and reviewers alike. The API refuses more ("429 rate limit reached for requests"). When a chapter ends, start the next at once.
+- Answer a notification with one line, or with nothing. Each of your requests costs as much as your whole context.
+- An agent stopped by "429 rate limit reached for requests" resumes with a message to its id. "Usage limit reached for 5 hour" does not resume before the reset: then you verify the chapters yourself, as for a reviewer that ended without a report.
+- The common rules of the video go in two files of the project, `build/plan/BRIEF.md` and `build/plan/REVIEW.md`, copied from `references/brief.md`. The brief of an agent has only the role, the chapter, the command of the template and the paths.
 - `references/subagents.md` says how to start the subagents and what to do with their reports.
 - When your tools cannot start subagents, each step says how to do the same in this conversation.
 
@@ -92,27 +96,36 @@ Condition: you know the main claim, the parts of the argument, the numbers and t
 
 The plan is made once, here, and it is not submitted for an approval. The user decided at the start how the plan is made, and a question now would stop the work.
 
-- **Automatic mode.** Read `references/plan.md` and do what it says. In short: plan the chapters (6 to 12, each with one idea), write `narration.py` in the language of the video, then write `storyboard.md` in the project. If the request brings content of the user or other sources, integrate them as section 4 of `references/personalized.md` says.
+- **Automatic mode.** Read `references/plan.md` and do what it says. In short: plan the chapters (6 to 12, each with one idea), write `narration.py` in the language of the video, run `videogen lines --root <folder>` and correct until it prints no problem, then write `storyboard.md` in the project. If the request brings content of the user or other sources, integrate them as section 4 of `references/personalized.md` says.
 - **Personalized mode.** Read `references/personalized.md` first and do what it says: with the user, it fixes the focus of the video, the cut, and the additions (the content of the user, other sources). Then plan and write `storyboard.md` in the same way.
 
-Condition: `narration.py` and `storyboard.md` are written. In the personalized mode, the user confirmed the plan as `personalized.md` says.
+Condition: `narration.py` and `storyboard.md` are written, and `videogen lines` prints no problem. In the personalized mode, the user confirmed the plan as `personalized.md` says.
 
 ## Step 4 — The voice
 
 ```bash
 videogen tts --root <folder>
 videogen transcript --root <folder>
+videogen script --root <folder>       # script.md: the start and the duration of each beat
 ```
+
+Before `tts`, `videogen lines --root <folder>` (Step 3) prints no problem: the lines of the subtitles are right before the voice, and the voice is made once.
 
 `tts` makes one clip for each beat. `transcript` transcribes the clips with an offline speech recognizer and compares the result with the script: it finds the names that the voice reads badly. You cannot hear the clips: this is your test of the pronunciation. When a clip is different from the script, read what the voice says (`--show`). A name that the small recognizer hears badly can be right: verify it with `--model medium`. When the voice does not read a list of letters, or a formula, in a clear way, write the sentence in another way. Write a rule in `spoken_rules.py` for a name that the voice reads badly. Then start the two commands again.
 
+Probe the pronunciation only for the names that are not in `references/pronunciation.md`: that file lists the names already verified with the voice Andrew of edge-tts, and the names to avoid in the voice. A path or a method written in the narration (`pom.xml`, `examples/`, `conversations/send`) needs no rule: the subtitles keep the written token, and the voice says "dot" and "slash". At the end of a video in English, add the names verified in that video to the file.
+
 With the engine `omnivoice`, keep the numbers of the narration as they are written: the engine reads them in words, and the subtitles show the digits.
+
+The last command writes `script.md`: the builders and the reviewers take the start and the duration of each beat from it, to cut their frames at 1080p.
 
 Condition: `transcript` prints "The voice says the script."
 
 ## Step 5 — The scenes
 
-**With subagents**, each chapter goes to a builder. The builder writes the scene of its chapter and corrects it, on its chapter, with the loop below, until the chapter is clean. Start one builder for each chapter, all at the same time. Then follow `references/subagents.md` ("At Step 5") for the chapters that are open. The code of the scenes and their sheets stay out of this conversation: you know each chapter through the report of its builder.
+**With subagents**, each chapter goes to a builder. Before the first builder, copy the two templates of `references/brief.md` into the project: `build/plan/BRIEF.md` (the rules of the builders) and `build/plan/REVIEW.md` (the rules of the reviewers). Fill their parts: the folders, the file of each chapter, the words of the voice, the traps, the look. The plan is complete here, so the two files are complete too.
+
+The builder writes the scene of its chapter and corrects it, on its chapter, with the loop below, until the chapter is clean. Start the builders four at a time: when one ends, start the next. Then follow `references/subagents.md` ("At Step 5") for the chapters that are open. The code of the scenes and their sheets stay out of this conversation: you know each chapter through the report of its builder. A builder that says CLEAN after the sheets at the end of the beats only is not done: its report says whether it looked at the middle of the beats (`videogen sheet --moments`) and at the small text at 1080p.
 
 Condition: `videogen check --root <folder>` is clean on all the scenes, and every chapter has a report that says CLEAN, or is clean in your hands (`references/subagents.md` says when you take a chapter).
 
@@ -121,7 +134,7 @@ Condition: `videogen check --root <folder>` is clean on all the scenes, and ever
 Then correct the scenes with this loop, until the scene is **clean**:
 
 1. `videogen check --root <folder>` runs the scenes without a video. It reports: text out of the frame, text on text, text in the band of the subtitles or under the logo, a phrase that the clip does not contain, and visuals longer than the voice. Condition: "The scenes are clean."
-2. `videogen render --quality l --root <folder>` makes a preview. `videogen sheet --root <folder>` makes **contact sheets**: one frame at the end of each beat. Open and look at every sheet with the Read tool. The layout verification finds text problems only. Your eyes find the other problems: a wrong position, a color that does not read, a visual that does not agree with the narration. The preview has the background and the logo, but not the subtitles: Step 6 shows them.
+2. `videogen render --quality l --root <folder>` makes a preview. `videogen sheet --root <folder>` makes **contact sheets**: one frame at the end of each beat. `videogen sheet --root <folder> --moments` makes sheets with three frames per beat (the start, the middle, the end): they show what passes in the middle of a beat, as a highlight that passes over a label. Open and look at every sheet with the Read tool. The layout verification finds what `references/review.md` lists. Your eyes find the other problems: a wrong position, a color that does not read, a visual that does not agree with the narration. The preview has the background and the logo, but not the subtitles: Step 6 shows them.
 3. Correct, then start again.
 
 Show the sheets to the user only if they ask: the sheets are many.
@@ -142,7 +155,9 @@ The commands make the files in `out/`: the film `.mp4` with the subtitles drawn 
 
 The sheets of the film are in `build/sheets/h-film/`: one frame at the end of each beat, taken from the film. It is the only place where you see the subtitles and what is under them.
 
-With subagents: open the first sheet once, to see the look with your own eyes. Then start one reviewer for each chapter, all at the same time, and follow `references/subagents.md` ("At Step 6"): the reviewers verify every frame.
+With subagents: open the first sheet once, to see the look with your own eyes. Then start one reviewer for each chapter, four at a time, and follow `references/subagents.md` ("At Step 6"): the reviewers verify every frame.
+
+There is no second round by default. After the film is assembled again, a second reviewer goes only to a chapter whose first reviewer made three or more corrections, or moved a layout; and only once. When the first reviewer corrected one or two things in place, look at the frames of those beats on the new sheets of the film, and close the chapter. The other chapters are closed with the report of the first reviewer and your look at the first sheet of the film.
 
 Without subagents: open and look at every sheet. When a frame is wrong, correct the scene. Then render only that scene (`videogen render --root <folder> <scene>`), and start `assemble` and this verification again.
 

@@ -58,6 +58,7 @@ self.play(FadeIn(chart.labels))
 | `quote(lines, attribution)` | a quotation with its source | `{{a phrase}}` isolates a phrase: `quote.part(line, index)` |
 | `stat_tiles(items, centers)` | one to three key numbers | items `(value in LaTeX, label)`, centers `(x, y)` |
 | `card(heading, lines, color)` and `cards(items, centers)` | a note, a definition, a limitation | lines: a list, or one string |
+| `code_window(title, lines, size=20, center=(0.4, 0.0), width=None)` | a window of code: it keeps the indentation of the lines | parts `frame`, `title`, `body`. Methods `line(index)`, `highlight(index, color)`, `line_color(index, color)` |
 | `statement(lines)` | the conclusion of a part, at the center | lines of text |
 | `takeaways(points)` | the points of the summary | points `(title, detail, color)`. `points.row(i)` is one point |
 | `side_brace(x, y_low, y_high, label)` | a brace at the right of a group of lines | |
@@ -69,4 +70,4 @@ self.play(FadeIn(chart.labels))
 
 ## Limits of the automatic verification
 
-`videogen check` compares the boxes of the lines of text. It finds text out of the frame, text on text, text in the band of the subtitles and text under the logo. It does not see a line on text, a color that does not read, or a visual at the wrong position: look at the contact sheets. A visual without text in the band of the subtitles shows only in the sheets of the film (`videogen sheet --film`), because the preview has no subtitles.
+`videogen check` looks at every object on the stage. It finds an object out of the frame or near the border, text on text, an object in the band of the subtitles, under the logo, a filled shape that covers a line of text, an arrow that crosses a text, and small text (`review.md` has the table and the options of `[check]`). It does not see a color that does not read, or a visual at the wrong position in the middle of its beat: look at the sheets of the three moments (`videogen sheet --moments`) and at the contact sheets. A visual without text in the band of the subtitles shows in the report and on the sheets of the film (`videogen sheet --film`), because the preview has no subtitles.
