@@ -84,9 +84,10 @@ def T(string, size=36, color=INK["primary"], **kwargs) -> Tex:
     return Tex(string, tex_template=TEX_TEMPLATE, font_size=size, color=color, **kwargs)
 
 
+# A hyphen is written `{-}`: in LaTeX, two hyphens make an en dash ("--input" became "–input").
 TEX_SPECIAL = {
     "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "{": r"\{", "}": r"\}",
-    "~": r"\textasciitilde{}", "^": r"\textasciicircum{}", "\\": r"\textbackslash{}",
+    "~": r"\textasciitilde{}", "^": r"\textasciicircum{}", "\\": r"\textbackslash{}", "-": "{-}",
 }
 
 

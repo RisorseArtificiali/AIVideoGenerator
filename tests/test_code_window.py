@@ -129,3 +129,10 @@ def test_takeaways_card_and_statement_keep_one_left_edge():
     assert abs(first - second) < 0.01
     first, second = left_edges(statement([broken])[0])
     assert abs(first - second) < 0.01
+
+
+def test_code_window_keeps_two_hyphens():
+    """The option of a command line has two hyphens: LaTeX makes an en dash of "--"."""
+    one = blocks._code_text("-agent-dir", 20).width - blocks._code_text("agent-dir", 20).width
+    two = blocks._code_text("--agent-dir", 20).width - blocks._code_text("agent-dir", 20).width
+    assert abs(two - 2 * one) < 0.005 and two > 1.5 * one
