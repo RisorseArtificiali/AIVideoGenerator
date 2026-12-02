@@ -27,6 +27,12 @@ Read this when the user selects an engine that is not edge-tts, wants a voice th
 - To change the voice after the project started: change `voice` in `video.toml`, then start `videogen tts --force`: the clips change, and the scenes follow the new length.
 - With omnivoice, a token of the text keeps its written form in the subtitles (`3,61`, `96°`), and a cue phrase (`hold_until`) finds it as it is written. With edge-tts, a number can make the service return its words in a different form: then the subtitles of that beat show the words of the service, without punctuation. When this happens, write the numbers of that beat in words.
 
+## The names in the voice
+
+- **A path or a method** written in the narration (`pom.xml`, `examples/`, `conversations/send`) needs no rule in `spoken_rules.py`: the subtitles keep the written token, and the voice says "dot" and "slash". A phrase of `hold_until` can be written with the token of the script.
+- **The names verified**: `references/pronunciation.md` lists the names already verified with the voice Andrew of edge-tts (read well as written), the names to avoid in the voice, and the names read as the voice says them, with a rule of ONE token each. Probe the pronunciation only for the names that are not in the file. At the end of a video in English, the main agent adds the names verified in that video to the file.
+- **The Italian voices** (Isabella, Elsa): read the memory of the project (the notes of the user on the pronunciation) until a list exists in the skill, as `pronunciation.md` says.
+
 ## Languages
 
 The template has English and Italian. A language needs more than a voice: the format of the numbers, the words for the line breaks of the subtitles, and the interface strings of `script.md`. To add a language, add one entry in `LANGS` in `videogen/langs.py`: the procedure is in `docs/6-languages.md`. Then start `videogen doctor` and continue. OmniVoice reads 646 languages, but its numbers in words operate in Italian and in English only.

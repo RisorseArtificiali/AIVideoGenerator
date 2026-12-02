@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from videogen import paths
@@ -29,6 +29,18 @@ class SubtitleStyle:
     fonts: str | None = None      # a folder with the font files, if the system does not have the font
 
 
+@dataclass(frozen=True)
+class CheckOptions:
+    """What `videogen check` reports at the end of each beat, beyond the lines of text
+    (section `[check]`, optional). A missing or wrong value gives the default."""
+
+    border_margin: float = 0.25   # an object closer than this to the border of the frame, in units of the scene
+    logo_margin: float = 0.1      # the air around the image of the logo, in units of the scene
+    arrows: bool = True           # the lines and arrows that pass through a line of text
+    min_font_size: float = 16.0   # a line of text under this size: at 1080p a text of 15 has capitals of 14 pixels
+                                # (16 is the small text of the finished videos; 18 for a label read at a glance)
+
+
 @dataclass
 class VideoConfig:
     root: Path
@@ -43,6 +55,7 @@ class VideoConfig:
     logo_height: int = 140                # in pixels at 1080p
     subtitle_band: int = 0                # the pixels at the bottom (at 1080p) that the scenes keep free
     subtitles: SubtitleStyle | None = None   # None: the subtitles are only the .srt file
+    check: CheckOptions = field(default_factory=CheckOptions)
 
     @property
     def lang(self) -> Language:
@@ -62,6 +75,22 @@ class VideoConfig:
             raise ValueError(f"The engine '{self.engine}' has no voice for the language '{self.language}'. "
                              f"Set a voice in video.toml. {engine.voices_help}".strip())
         return voices[0]
+
+
+def _number(value, default: float) -> float:
+    """A number of the configuration that is at least 0, or the default (a bool is not a number)."""
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else default
+
+
+def _check_options(section) -> CheckOptions:
+    """The section `[check]`: a table or nothing. A value of the wrong type gives the default."""
+    section = section if isinstance(section, dict) else {}
+    return CheckOptions(
+        border_margin=_number(section.get("border_margin"), CheckOptions.border_margin),
+        logo_margin=_number(section.get("logo_margin"), CheckOptions.logo_margin),
+        arrows=section.get("arrows") if isinstance(section.get("arrows"), bool) else CheckOptions.arrows,
+        min_font_size=_number(section.get("min_font_size"), CheckOptions.min_font_size),
+    )
 
 
 def load(root: Path | None = None) -> VideoConfig:
@@ -86,6 +115,7 @@ def load(root: Path | None = None) -> VideoConfig:
     if not re.fullmatch(r"[+-]\d+%", config.rate):
         raise ValueError(f"The rate '{config.rate}' in {path} is not valid. Use a value such as '+5%' or '-10%'.")
     style, shown = data.get("style") or {}, data.get("subtitles") or {}
+    config.check = _check_options(data.get("check"))
     config.background, config.logo = style.get("background"), style.get("logo")
     config.logo_height = style.get("logo_height", config.logo_height)
     config.subtitle_band = style.get("subtitle_band", 0)

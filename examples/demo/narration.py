@@ -55,7 +55,9 @@ NARRATION = {
              "statement: two lines at the center."),
         Beat("d5", "At the end, takeaways list the points of the video, and each one appears at its turn.",
              "takeaways: three points that appear one at a time."),
-        Beat("d6", "The last screen shows where the content comes from.",
+        Beat("d6", "A code window shows a file as it is written: the lines keep their indentation, one line can be highlighted, and another one can take a color.",
+             "code_window: six lines of channels.yaml."),
+        Beat("d7", "The last screen shows where the content comes from.",
              "credits: source and data."),
     ],
 }

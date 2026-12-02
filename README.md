@@ -93,6 +93,15 @@ You do not need root access. The script puts the tools in the `.tools` folder of
 
 A **beat** is one or two sentences of the narration: one audio clip. The scene of a chapter shows one beat at a time. The animation continues for the length of the clip. A visual can appear on one word of the clip. Thus the voice and the video agree when you change the text, the voice, or the speed.
 
+Other commands of the workflow:
+
+- `videogen lines [chapters ...]`: predicts the lines of the subtitles of each beat before the voice (after `narration.py`): short lines, a short last clause, a beat too short or too long. Exit code 1 when there is a problem.
+- `videogen brief --root <project> <chapter>`: prints what one chapter needs (its beats, the spoken rules, its rows of the storyboard, its data). The agents that build and review a chapter read it before the files of the project.
+- `videogen api [words ...]`: the API of the engine (`videogen.theme`, `videogen.blocks`): signature and first line of the docstring. With words, only the names that contain one of them.
+- `videogen sheet --moments [--film] [scenes ...]`: three frames per beat (start, middle, end) in sheets of three beats, to see the states in the middle of a beat.
+
+To measure where the tokens and the time of a video go, after it is made: `.tools/venv/bin/python tools/video_cost.py <session folder> [<session file>.jsonl]` reads the transcripts of the session and of its subagents (in `~/.claude/projects/`) and prints, for the builders and for the reviewers, the requests, the context sent again and what fills it.
+
 ## The demo video
 
 `examples/demo` is a complete video of 1.7 minutes. It uses each block one time. To see the complete pipeline on your computer:

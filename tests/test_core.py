@@ -181,7 +181,7 @@ def test_parts_of_the_blocks():
 def test_demo_project_loads():
     script = load_script(DEMO)
     assert script.order == ["ch00", "ch01", "ch02", "ch03"]
-    assert script.beat_count == 18
+    assert script.beat_count == 19
     assert script.keys("ch00") == ["a1", "a2"]
     config = video_config.load(DEMO)
     assert config.language == "en" and config.resolved_voice == "en-US-AndrewNeural"
@@ -210,6 +210,8 @@ def test_configuration(tmp_path):
         video_config.load(tmp_path)
     assert video_config.slugify("Scene blocks: a tour!") == "scene-blocks-a-tour"
     assert theme.plain("100% of a_b & c").width > 0
+    # Two hyphens stay two hyphens: LaTeX makes an en dash of "--" (the option of a command line).
+    assert len(theme.plain("--input")[0].submobjects) == 7 and len(theme.plain("-input")[0].submobjects) == 6
 
 
 def test_tools_folder(tmp_path, monkeypatch):

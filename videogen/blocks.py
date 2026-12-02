@@ -15,8 +15,8 @@ import numpy as np
 from manim import *
 
 from videogen.theme import (
-    BRIGHT, INK, SERIES, STAGE_BOTTOM, LabeledBox, T, M, arr, bar, chrome, data_line, hbar, legend, make_axes,
-    marker, path_arrow,
+    BRIGHT, FRAME_MARGIN, INK, SERIES, STAGE_BOTTOM, TEX_SPECIAL, LabeledBox, T, M, arr, bar, chrome, data_line, hbar, legend,
+    make_axes, marker, path_arrow,
 )
 
 Color = str
@@ -282,19 +282,27 @@ class Takeaways:
         return self.rows[index][1][1]
 
 
+def _ragged(string):
+    """A text that the builder breaks with `\\\\`: the second line starts under the first word of the
+    first one. A Tex is a `center` environment, so after a `\\\\` LaTeX centers the second line.
+    The group `\\raggedright` aligns it to the left; its `\\par` must stay inside the group."""
+    return r"{\raggedright " + string + r"\par}" if r"\\" in string else string
+
+
 def takeaways(points, left=-6.3, top=2.0, step=1.5) -> Takeaways:
     rows = VGroup()
     for index, (title, detail, color) in enumerate(points):
         bullet = Dot(radius=0.1, color=color, fill_opacity=1, stroke_width=0)
-        block = VGroup(T(title, size=28), T(detail, size=22, color=INK["secondary"])).arrange(DOWN, aligned_edge=LEFT, buff=0.1)
+        block = VGroup(T(title, size=28), T(_ragged(detail), size=22, color=INK["secondary"])).arrange(DOWN, aligned_edge=LEFT, buff=0.1)
         rows.add(VGroup(bullet, block).arrange(RIGHT, buff=0.35).move_to([left, top - index * step, 0], aligned_edge=LEFT))
     return Takeaways(rows)
 
 
 def card(heading, lines=(), color=INK["secondary"], fill=0.06, center=(0.0, 0.0), size=(28, 24)) -> LabeledBox:
-    """A box with a heading and lines of text: a note, a definition, a limitation."""
+    """A box with a heading and lines of text: a note, a definition, a limitation. A line that the
+    builder breaks with `\\\\` keeps one left edge."""
     lines = [lines] if isinstance(lines, str) else list(lines)
-    items = [T(heading, size=size[0], color=INK["secondary"])] + [T(line, size=size[1]) for line in lines]
+    items = [T(heading, size=size[0], color=INK["secondary"])] + [T(_ragged(line), size=size[1]) for line in lines]
     label = VGroup(*items).arrange(DOWN, aligned_edge=LEFT, buff=0.12)
     return LabeledBox(label, color, fill=fill, pad_x=0.5, pad_y=0.4, size=size[0], radius=0.14, stroke=2).move_to([center[0], center[1], 0])
 
@@ -305,8 +313,136 @@ def cards(items, centers, **kwargs) -> VGroup:
 
 
 def statement(lines, color=INK["primary"], size=40, center=(0.4, 0.0)) -> VGroup:
-    """Lines of text at the center of the stage: the conclusion of a part."""
-    return VGroup(*[T(line, size=size, color=color) for line in lines]).arrange(DOWN, buff=0.22).move_to([center[0], center[1], 0])
+    """Lines of text at the center of the stage: the conclusion of a part. A line that the builder
+    breaks with `\\\\` keeps one left edge, but the lines of the statement stay centered."""
+    return VGroup(*[T(_ragged(line), size=size, color=color) for line in lines]).arrange(DOWN, buff=0.22).move_to([center[0], center[1], 0])
+
+
+WINDOW_FILL = "#0A0E14"
+WINDOW_DOTS = ("#FF5F57", "#FEBC2E", "#28C840")
+WINDOW_BAR = 0.42   # the height of the bar with the dots and the name of the file
+WINDOW_ROOM = 1.32  # the height of the window that is not taken by the lines: the bar and the padding
+_ADVANCE: dict[int, float] = {}
+
+
+def _code_text(string, size, color=INK["primary"]) -> Tex:
+    """A line of code in the typewriter font, without its indentation: a space has no ink, and
+    Manim places a text from its first glyph, so `code_window` shifts the line by hand. The
+    characters that LaTeX reads as commands are escaped, and the line is in a box that LaTeX
+    cannot break. `\\frenchspacing` keeps the space after a colon or a period at one character
+    (LaTeX makes it wide)."""
+    escaped = "".join(TEX_SPECIAL.get(character, character) for character in string.strip(" "))
+    return T(r"\texttt{\mbox{\frenchspacing{}" + escaped + "}}", size=size, color=color)
+
+
+def _advance(size) -> float:
+    """The width of one character of the typewriter font at this size (it is the width of a space)."""
+    if size not in _ADVANCE:
+        _ADVANCE[size] = _code_text("xx", size).width - _code_text("x", size).width
+    return _ADVANCE[size]
+
+
+class CodeWindow(VGroup):
+    """A window of code or of a configuration file, like a terminal: [frame, title, body].
+
+    frame:  the dark window with a thin border (frame[0] is the rectangle, frame[1] the line
+            under the bar); the fill is behind the lines.
+    title:  the three dots and the name of the file, in the muted ink, at the top left.
+    body:   the lines, one mobject per line: `lines` is the same group and `line(index)` is one.
+
+    `highlight(index, color)` is a rectangle around a line (show it with Create); it is not a
+    part of the window: the scene adds it and removes it. `line_color(index, color)` sets the
+    color of a line (a VMobject has `color` as an attribute, so the method cannot be `color`).
+    An empty line is an invisible placeholder, so that it can be highlighted.
+    """
+
+    def __init__(self, frame, title, body, step):
+        super().__init__(frame, title, body)
+        self.step = step
+        self.frame.set_z_index(-1)
+
+    @property
+    def frame(self) -> VGroup:
+        return self[0]
+
+    @property
+    def title(self) -> VGroup:
+        return self[1]
+
+    @property
+    def body(self) -> VGroup:
+        return self[2]
+
+    @property
+    def lines(self) -> VGroup:
+        return self.body
+
+    def line(self, index: int):
+        return self.body[index]
+
+    def highlight(self, index, color=BRIGHT["amber"], pad=0.1) -> RoundedRectangle:
+        """A rectangle around line `index`, from the first column to the right edge of the window."""
+        window = self.frame[0]
+        width = window.width - 2 * pad
+        row = RoundedRectangle(corner_radius=0.08, width=width, height=self.step * 0.86)
+        row.set_stroke(color, width=2).set_fill(color, opacity=0)
+        row.move_to([window.get_center()[0], self.line(index).get_center()[1], 0])
+        row.set_z_index(1)
+        return row
+
+    def line_color(self, index, color):
+        """Set the color of line `index`. Returns the line."""
+        self.body[index].set_color(color)
+        return self.body[index]
+
+
+def code_window(title, lines, size=20, center=(0.4, 0.0), width=None, step=0.44, pad=0.5) -> CodeWindow:
+    """A window of code or of a configuration file: channels.yaml, pom.xml, a class, a command.
+
+    title:  the name of the file, in the bar at the top left, with the three dots of a terminal.
+    lines:  the lines as plain text (a list, or one string with newlines). `_`, `%`, `&`, `#`,
+            `$`, braces and `~` appear as they are written: LaTeX reads no command in them. The
+            indentation is kept: a line with n leading spaces starts n characters to the right
+            of the first column, and a tab counts as four spaces. `line(index)` keeps the
+            indentation in its position: the text of the line has no leading space.
+    size:   the size of the lines. With 10 lines at size 20 and the default `center`, the window
+            stays above the band of the subtitles and below the title of the chapter.
+    width:  the width of the window. Without it, the window is as wide as its longest line (plus
+            the padding), and never wider than the frame. With it, the scene decides the size so
+            that the lines fit: the lines are never scaled, and a line longer than the window
+            goes out of it.
+    step:   the distance between two lines. pad: the room at the left and at the right of the lines.
+
+    Show it with Create(frame), FadeIn(title) and the lines one at a time; `highlight` and
+    `line_color` point at a line on the word of the narration.
+    """
+    lines = lines.split("\n") if isinstance(lines, str) else list(lines)
+    advance = _advance(size)
+    texts, shifts = [], []
+    for string in lines:
+        string = string.replace("\t", "    ")
+        shifts.append((len(string) - len(string.lstrip(" "))) * advance)
+        body = string.strip(" ")
+        if body:
+            texts.append(_code_text(body, size))
+        else:
+            texts.append(Rectangle(width=advance, height=advance * 1.6, stroke_width=0, fill_opacity=0))
+
+    inner = pad + max(shift + text.width for shift, text in zip(shifts, texts)) + pad
+    width = min(width or inner, config.frame_width - 2 * FRAME_MARGIN)
+    height = WINDOW_ROOM + step * (len(lines) - 1)
+    window = RoundedRectangle(corner_radius=0.16, width=width, height=height).move_to([center[0], center[1], 0])
+    window.set_stroke(INK["axis"], width=2).set_fill(WINDOW_FILL, opacity=1)
+    left, right, top = window.get_left()[0], window.get_right()[0], window.get_top()[1]
+    bar_y = top - WINDOW_BAR
+    bar = Line([left + 0.16, bar_y, 0], [right - 0.16, bar_y, 0], stroke_width=1.5, color=INK["axis"])
+    dots = VGroup(*[Dot(radius=0.06, color=color, fill_opacity=0.9, stroke_width=0) for color in WINDOW_DOTS])
+    dots.arrange(RIGHT, buff=0.14).move_to([left + 0.55, bar_y + 0.21, 0])
+    name = _code_text(title, 18, INK["muted"]).move_to([dots.get_right()[0] + 0.3, bar_y + 0.21, 0], aligned_edge=LEFT)
+    y0 = bar_y - 0.45
+    body = VGroup(*[text.move_to([left + pad + shift, y0 - index * step, 0], aligned_edge=LEFT)
+                    for index, (text, shift) in enumerate(zip(texts, shifts))])
+    return CodeWindow(VGroup(window, bar), VGroup(dots, name), body, step)
 
 
 def side_brace(x, y_low, y_high, label, color=INK["secondary"]) -> VGroup:
@@ -451,13 +587,13 @@ class Table:
         return VGroup(*[self.cell(row, column, value, color) for column, (value, color) in enumerate(zip(values, colors))])
 
 
-def compare_table(columns, rows, centers=(-3.6, 0.6, 4.8), top=2.85, first_row=None, row_step=0.7, left=-6.9) -> Table:
+def compare_table(columns, rows, centers=(-3.6, 0.6, 4.8), top=2.85, first_row=None, row_step=0.7, left=-6.8) -> Table:
     """`columns` are (title, subtitle or None); `rows` are the labels of the rows.
     The space above the first row is for a drawing that the scene adds: see examples/demo.
     Without `first_row`, the first row is at -0.65, or lower only when the last row needs the
     room to stay above the band of the subtitles."""
     centers, rows = tuple(centers), tuple(rows)
-    first_row = max(-0.65, STAGE_BOTTOM + 0.12 + (len(rows) - 1) * row_step) if first_row is None else first_row
+    first_row = max(-0.65, STAGE_BOTTOM + 0.12 + (len(rows) - 0.5) * row_step) if first_row is None else first_row
     row_y = tuple(first_row - index * row_step for index in range(len(rows)))
     headers = VGroup(*[T(title, size=26).move_to([x, top, 0]) for (title, _sub), x in zip(columns, centers)])
     subheaders = VGroup(*[
@@ -466,7 +602,7 @@ def compare_table(columns, rows, centers=(-3.6, 0.6, 4.8), top=2.85, first_row=N
     ])
     labels = VGroup(*[T(label, size=22, color=INK["secondary"]).move_to([left, y, 0], aligned_edge=LEFT) for label, y in zip(rows, row_y)])
     lines_y = [first_row + row_step / 2] + [y - row_step / 2 for y in row_y]
-    right = max(centers) + 2.1
+    right = max(centers) + 2.0
     rules = VGroup(*[Line([left, y, 0], [right, y, 0], stroke_width=1.4, color=INK["axis"]) for y in lines_y])
     return Table(centers, rows, row_y, headers, subheaders, labels, rules)
 

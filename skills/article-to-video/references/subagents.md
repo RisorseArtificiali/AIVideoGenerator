@@ -18,25 +18,34 @@ subagent.
 - **A fresh context.** Start a subagent that knows only its brief. A copy of this conversation
   carries its whole context, and defeats the purpose. (In Claude Code: the Agent tool, with the
   type `general-purpose`.)
-- **The brief.** A few lines: the role, the chapter, the folders, and the part of this file to
-  read. The subagent reads that part, and the files that the part names. For example, for a
-  builder:
+- **The brief.** A few lines: the role, the chapter, the command of the template, the paths, and
+  the file to read. The common rules of the video are in two files of the project, copied from
+  `brief.md` in the folder of this file: `build/plan/BRIEF.md` for the builders and
+  `build/plan/REVIEW.md` for the reviewers. The subagent reads that file, its part of this file,
+  and the files that they name. For example, for a builder:
 
       You are the builder of the chapter ch03 of a video made with AIVideoGenerator.
-      Read <skill>/references/subagents.md, part "The builder", and do what it says.
+      Read <project>/build/plan/BRIEF.md, then <skill>/references/subagents.md,
+      part "The builder", and do what they say.
       The command of the template is <videogen>. The video is in <project>.
       The template is in <template>.
 
-  For the other subagents, change the role and the part. Give `<videogen>` with its full path,
-  or its name when it is on the PATH.
-- **All at the same time.** Start all the subagents of a step together, and wait for every report
-  before the next step. When your tool limits how many subagents run at the same time, start them
-  in batches of that number.
-- **A plan that is ready.** The subagents read the plan (`narration.py` and `storyboard.md`): they
-  do not make it. It is complete before Step 5.
+  For the other subagents, change the role, the chapter, the file (`REVIEW.md` for a reviewer)
+  and the part. Give `<videogen>` with its full path, or its name when it is on the PATH.
+- **At most four agents at a time.** The API refuses more: "429 rate limit reached for requests".
+  Keep four at work: when a chapter ends, start the next at once. Wait for every report before
+  the next step.
+- **A stopped agent.** When an agent stops with "429 rate limit reached for requests", resume it
+  with a message to its id: its context is there, and it costs less than a new one. When the
+  answer is "Usage limit reached for 5 hour", nothing resumes before the reset: then verify the
+  chapters yourself, as for an agent that ended without a report.
+- **Few words.** Answer a notification with one line, or with nothing. Each of your requests
+  costs as much as your whole context, and the main agent was 14% of the tokens of the last video.
+- **A plan that is ready.** The subagents read the plan through `videogen brief`: they do not make
+  it. It is complete before Step 5.
 - **Data of the plan.** When the plan needs data (values computed, or read from a figure), write
-  them in `scenes/video_data.py` before Step 5. The builders read that file and leave it as it
-  is: say in the brief that the data of the chapter is there.
+  them in `scenes/video_data.py` before Step 5. `videogen brief` shows them to the builders, who
+  leave the file as it is.
 - **Decisions without the user.** A subagent does not ask the user: it decides, and it writes its
   doubts in its report.
 
@@ -45,13 +54,15 @@ The report has the form of the next part.
 
 ### At Step 5
 
-1. Copy `narration.py`, `storyboard.md` and `spoken_rules.py` of the project into `build/plan/`.
-   A builder changes only the file of its scene: the copies put back what one of them changed.
-2. Start one builder for each chapter.
+1. Copy the two templates of `brief.md` into `build/plan/` as `BRIEF.md` and `REVIEW.md`, and fill
+   their parts. Copy `narration.py`, `storyboard.md` and `spoken_rules.py` of the project into
+   `build/plan/` too. A builder changes only the file of its scene: the copies put back what one
+   of them changed.
+2. Start the builders, at most four at a time: when one ends, start the next.
 3. For each open chapter, start a second builder, with the lines `not solved` of its first report
    in its brief. Its context is new, so it is not anchored on the errors of the first. When more
    than a third of the chapters are open, the cause is probably common (the template, the
-   narration, the tools): look for that cause before you go on.
+   narration, the tools): look for that cause before you go on, and write it in `BRIEF.md`.
 4. When every builder has returned, compare `narration.py`, `storyboard.md` and `spoken_rules.py`
    with their copies in `build/plan/`, and put a copy back where the file changed. When a report
    asks for a rule in `spoken_rules.py`, write the rule, then start `videogen tts` and
@@ -65,13 +76,25 @@ The report has the form of the next part.
 1. Run the commands of the step on all the scenes. Then open the first sheet of the film once, to
    see the look with your own eyes. It is the only sheet of the film that you open, unless you
    take a chapter.
-2. Start one reviewer for each chapter.
+2. Start the reviewers, at most four at a time.
 3. For each chapter that a reviewer corrected, run `videogen assemble`, `videogen sync` and
-   `videogen script` again, then `videogen sheet --film --quality h --root <project>` on the
-   corrected chapters. Start a second reviewer for each of them.
+   `videogen script` again, then `videogen sheet --film --quality h --root <project>` on the corrected
+   chapters. Open the frames of the corrected beats on the new sheets of the film. A chapter with no
+   correction is closed with the report and your look at the first sheet.
 4. A chapter whose report says PROBLEMS and was not corrected, or whose reviewer ended without a
-   report, is yours: open the sheets of the film of that chapter, and correct what is wrong. The
-   same for a chapter that is open after its second reviewer.
+   report (the usage limit of the API too), is yours: open the sheets of the film of that chapter,
+   and correct what is wrong.
+5. There is one round of review: you start no second reviewer. The second review is the choice of
+   the user. For the report (Step 7), make the list of the candidates: each beat that a reviewer
+   corrected, with its start and its end in the film (`script.md`) and what changed. Take one frame
+   of the film in the middle of each of those beats and save it in `out/review/` of the project, as
+   `<chapter>_<beat>_<mmss>.png`:
+
+       mkdir -p <project>/out/review
+       ffmpeg -v error -y -ss <start + duration / 2> -i <project>/out/<film>.mp4 -frames:v 1 <project>/out/review/<chapter>_<beat>_<mmss>.png
+
+   You do not open those frames. When the user asks for a second review of a chapter, start a
+   second reviewer for that chapter, once, with the beats of the list in its brief.
 
 In the report of Step 7, say that subagents verified the contact sheets, and where the sheets are
 (`build/sheets/` of the project). Copy the lines `notes for the report` of the builders into it.
@@ -98,7 +121,9 @@ not solved: none
   that comes from a figure, a choice made with a doubt. It is `none` when there is nothing.
 - `not solved` has what is left, with its cause. It is `none` when the chapter is clean.
 - The report of a reviewer has no line `check`, and has one line more: `fixed: d5 (the note was in
-  the band)`.
+  the band)`, and `fixed: d5 layout moved ...` when the correction moved a layout. One item for
+  each correction: the main agent puts each corrected beat in the list of the candidates for a
+  second review, that the report gives to the user.
 - The reader returns a text of a few lines, as its part says.
 
 ## The reader (Step 2)
@@ -131,24 +156,26 @@ The main agent reads the file: write it before you return.
 You write the scene of one chapter of the video, and you correct it until the chapter is clean.
 The other chapters have their own builder, at the same time as you: each scene is one file.
 
-Read first:
+Read first, in this order. Read little: your context is paid at each request.
 
-- **The plan**, in `<project>`: your chapter in `narration.py`, where each beat has a `visual`
-  note that says what is on the screen; and the row of your chapter in `storyboard.md`. The colors
-  of the `visual` notes are those of the full video: use them, because you do not see the other
-  chapters.
+- **The rules of this video**: `build/plan/BRIEF.md` in `<project>`. It has the folders, the file
+  of your chapter, the words of the voice, the traps and the look.
+- **The plan of your chapter**: `<videogen> brief --root <project> <chapter>`. It prints the beats
+  of the chapter with their `visual` notes, the rules of the voice, the rows of the storyboard and
+  the data of the chapter. Do not read `narration.py`, `storyboard.md` and `scenes/video_data.py`
+  whole, and do not read the scenes of the other chapters. The colors of the `visual` notes are
+  those of the full video: use them, because you do not see the other chapters.
+- **The functions**: `<videogen> api` prints the signatures and the first line of the docstrings of
+  the functions of the theme and of the blocks. A word filters: `<videogen> api card table`. Do
+  not read the source of the engine (`videogen/theme.py`, `videogen/blocks.py`).
 - **How to write a scene**: `scenes.md`, and `blocks.md` for the catalog, in the folder of this
   file. Make the scene from the blocks: write geometry by hand only for what no block gives.
 - **The examples**: `examples/demo/scenes/` in `<template>` has one example for each block, and
   for each case of `scenes.md`. Read the examples of the blocks that your chapter uses.
 - **The corrections**: `review.md`, in the folder of this file. It says what `videogen check`
   reports, and what to look for on the contact sheets.
-- **The words of the voice**: `spoken_rules.py` in `<project>`. A phrase of `hold_until` is written
-  as the voice reads it.
 - **A visual that comes from a figure**: read that figure in `build/source/figures.md`, and open
   the file of the figure in `build/source/figures/`, both in `<project>`.
-- **The data of the plan**: `scenes/video_data.py` in `<project>`, when it is there. Leave it as
-  it is.
 
 Write the scene: one file, `scenes/<chapter>_<name>.py`, in `<project>`. When the project already
 has a file for your chapter (the template of a new project, or the work of the builder before
@@ -160,13 +187,25 @@ Then correct the scene, in rounds (at most four):
 
 1. Run `<videogen> check --root <project> <chapter>`, and correct what it reports. `review.md` says
    how.
-2. Run `<videogen> render --quality l --root <project> <chapter>`, then
-   `<videogen> sheet --root <project> <chapter>`. Open every sheet of your chapter with the Read
-   tool: they are in `build/sheets/l/` of `<project>`, and their names start with your chapter.
-   For each frame, compare the frame with the `visual` note of its beat and with its text, and
-   with the list of `review.md` ("What to look for on the contact sheets"). Correct what is wrong.
-3. Stop when `check` reports nothing, the scene renders, and every frame is right. After the
-   fourth round, stop and report what is left.
+2. Run `<videogen> render --quality l --root <project> <chapter>`, then the two commands of the
+   sheets:
+   - `<videogen> sheet --root <project> <chapter>`: one frame at the end of each beat.
+   - `<videogen> sheet --root <project> --moments <chapter>`: three frames per beat (the start,
+     the middle, the end).
+
+   Open every sheet of your chapter with the Read tool: they are in `build/sheets/l/` of
+   `<project>`, and their names start with your chapter. For each frame, compare the frame with
+   the `visual` note of its beat and with its text, and with the list of `review.md` ("What to
+   look for on the contact sheets"). The sheet at the end of the beat cannot show what passes in
+   the middle: a highlight that passes over a label, an animation that ends in the wrong place, a
+   box that slides over another. The sheets `--moments` show them. Correct what is wrong.
+3. When the frames are right, look at the small text once at 1080p. Run
+   `<videogen> render --root <project> <chapter>` (the final quality), then take the frames of the
+   beats with small labels as `review.md` says ("The small text at 1080p"), and open them. At 480p
+   the small text is easy to read wrong: correct what you can read wrong at 1080p.
+4. Stop when `check` reports nothing, the scene renders, every frame is right at the three moments,
+   and the small text reads well at 1080p. After the fourth round, stop and report what is left.
+   A report that says CLEAN after the sheets at the end of the beats only is not done.
 
 Two cases go to the main agent, through the report:
 
@@ -183,7 +222,14 @@ Return the report.
 ## The reviewer (Step 6)
 
 You verify the look of the template in one chapter of the film. The film is assembled: the contact
-sheets of the film have one frame at the end of each beat of your chapter.
+sheets of the film have one frame at the end of each beat of your chapter. The first reviewers of
+the last video found seven chapters of twelve to correct, after that all the builders said CLEAN:
+your frames at 1080p, in the middle of the beats, see what a sheet at 480p does not.
+
+Read first: `build/plan/REVIEW.md` in `<project>` (the rules of this video), then `<videogen> brief
+--root <project> <chapter>`: the beats of the chapter with their `visual` notes. Do not read
+`narration.py` whole. When you correct a scene, `<videogen> api` (with a word to filter) gives the
+signatures of the functions: do not read the source of the engine.
 
 1. Open every sheet of your chapter with the Read tool: they are in `build/sheets/h-film/` of
    `<project>`, and their names start with your chapter.
@@ -192,8 +238,10 @@ sheets of the film have one frame at the end of each beat of your chapter.
    - the subtitle is in the band at the bottom, in the font and the color of the look;
    - no visual is in the band, under the subtitles, or under the logo.
 
-   To know whether a frame agrees with its beat, compare it with the narration of the beat in
-   `narration.py`.
+   To know whether a frame agrees with its beat, compare it with the `visual` note of the beat
+   (`videogen brief`). A beat with an animation (a highlight, a box that moves, an arrow that
+   grows) can be right at the end and wrong in the middle: take a frame of the film in the middle
+   of that beat, as `review.md` says, and open it.
 3. When a frame is wrong and the cause is the scene, correct the file of the scene
    (`scenes/<chapter>_*.py` in `<project>`; `scenes.md`, in the folder of this file, says how).
    Then verify the scene and render your chapter alone:

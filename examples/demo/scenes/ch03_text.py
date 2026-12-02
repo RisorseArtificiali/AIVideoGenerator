@@ -2,7 +2,7 @@
 
 from manim import *
 
-from videogen.blocks import cards, credits, quote, statement, stat_tiles, takeaways
+from videogen.blocks import cards, code_window, credits, quote, statement, stat_tiles, takeaways
 from videogen.theme import *
 
 
@@ -73,9 +73,32 @@ class Text(NarratedScene):
 
         with self.beat("d6"):
             self.clear_stage()
+            window = code_window(
+                "channels.yaml",
+                [
+                    "channels:",
+                    "  triggers:",
+                    "    - name: on_push",
+                    "      branches: [ main ]",
+                    "    - name: on_pull_request",
+                    "      branches: [ main ]",
+                ],
+                center=(0.4, -0.2),
+            )
+            self.hold_until("d6", "code window", lead=0.2)
+            self.play(Create(window.frame), FadeIn(window.title), run_time=1.2)
+            self.hold_until("d6", "lines", lead=0.3)
+            self.play(LaggedStart(*[FadeIn(line, shift=RIGHT * 0.1) for line in window.lines], lag_ratio=0.15), run_time=1.6)
+            self.hold_until("d6", "highlighted", lead=0.3)
+            self.play(Create(window.highlight(2)), run_time=0.8)
+            self.hold_until("d6", "color", lead=0.3)
+            self.play(window.line(5).animate.set_color(BRIGHT["aqua"]), run_time=0.8)
+
+        with self.beat("d7"):
+            self.clear_stage()
             last = credits(
                 "Scene blocks: a tour",
                 [("Content", ["A video that shows the blocks of AIVideoGenerator.", "All the numbers are sample data."]), ("Block reference", "The skill folder of AIVideoGenerator has the list of the blocks.")],
             )
-            self.hold_until("d6", "where", lead=0.3)
+            self.hold_until("d7", "where", lead=0.3)
             self.play(FadeIn(last, shift=UP * 0.08), run_time=1.4)
