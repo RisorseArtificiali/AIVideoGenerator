@@ -157,7 +157,7 @@ The sheets of the film are in `build/sheets/h-film/`: one frame at the end of ea
 
 With subagents: open the first sheet once, to see the look with your own eyes. Then start one reviewer for each chapter, four at a time, and follow `references/subagents.md` ("At Step 6"): the reviewers verify every frame.
 
-There is no second round by default. After the film is assembled again, a second reviewer goes only to a chapter whose first reviewer made three or more corrections, or moved a layout; and only once. When the first reviewer corrected one or two things in place, look at the frames of those beats on the new sheets of the film, and close the chapter. The other chapters are closed with the report of the first reviewer and your look at the first sheet of the film.
+There is one round of review. After the film is assembled again, look at the frames of the corrected beats on the new sheets of the film, and close every chapter. The second review is the choice of the user: the report gives the list of the candidates (Step 7), and a second reviewer goes to a chapter only when the user asks for it.
 
 Without subagents: open and look at every sheet. When a frame is wrong, correct the scene. Then render only that scene (`videogen render --root <folder> <scene>`), and start `assemble` and this verification again.
 
@@ -181,7 +181,9 @@ The report ends the work. Tell the user:
 6. What is not confirmed in the source: the video shows it as not confirmed.
 7. In the personalized mode: where the content of the user is in the video, and which beats come from the other sources.
 
-Then say what the user can ask for now: another language, a different voice, a change in a chapter. Write this in the report. The user reads the report when they come back.
+8. The candidates for a second review, with subagents: one row for each beat that a reviewer corrected (chapter, beat, start and end in the film from `script.md`, what changed). Say how long the list is to watch. For each of those beats, take one frame of the film in the middle of the beat and save it in `out/review/` of the project (`<chapter>_<beat>_<mmss>.png`, with the time of the frame): a highlight that passes over a label is difficult to see at the normal speed. The user watches those parts and asks for a second reviewer of a chapter when something is wrong; without that request the video is closed.
+
+Then say what the user can ask for now: another language, a different voice, a change in a chapter, a second review of one of the candidates. Write this in the report. The user reads the report when they come back.
 
 ## Rules for the content
 

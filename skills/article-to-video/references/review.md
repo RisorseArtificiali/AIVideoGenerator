@@ -99,3 +99,7 @@ The user must know what is approximate and what was not verified:
 - The pronunciation is verified with a recognizer, not with ears. The user must hear the voice and the rhythm.
 - The numbers read from figures are approximate. The video must show a note on the charts.
 - If the source contradicts itself, say it in the report, and say which version the video uses.
+- There is one round of review. The report gives the candidates for a second review: each beat
+  that a reviewer corrected, its start and its end in the film, what changed, and a frame of the
+  middle of the beat in `out/review/`. The user watches those parts and asks for a second
+  reviewer of a chapter only when something is wrong.

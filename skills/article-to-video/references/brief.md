@@ -137,8 +137,9 @@ Each reviewer reads this file, then `subagents.md`, part "The reviewer", in the 
   section 7 lists the traps.
 - You correct once, in the report. When the cause is not the scene (`video.toml`, the voice, the
   film), change nothing: write it in `not solved`.
-- One item in `fixed` for each correction, and `layout moved` when you moved one: the main agent
-  counts them, and a second reviewer comes at three or more.
+- One item in `fixed` for each correction, with the beat and what changed, and `layout moved`
+  when you moved one: the main agent puts each corrected beat in the list that the user reads
+  before asking for a second review.
 ```
 
 ## The brief of an agent

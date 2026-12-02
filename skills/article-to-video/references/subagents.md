@@ -77,17 +77,24 @@ The report has the form of the next part.
    see the look with your own eyes. It is the only sheet of the film that you open, unless you
    take a chapter.
 2. Start the reviewers, at most four at a time.
-3. There is no second round by default. For each chapter that a reviewer corrected, run
-   `videogen assemble`, `videogen sync` and `videogen script` again, then
-   `videogen sheet --film --quality h --root <project>` on the corrected chapters. Then:
-   - the report says `fixed` with three or more corrections, or a layout moved: start a second
-     reviewer for that chapter, once;
-   - the report says `fixed` with one or two corrections in place: open the frames of those beats
-     on the new sheets of the film, and close the chapter;
-   - no correction: the chapter is closed with the report and your look at the first sheet.
+3. For each chapter that a reviewer corrected, run `videogen assemble`, `videogen sync` and
+   `videogen script` again, then `videogen sheet --film --quality h --root <project>` on the corrected
+   chapters. Open the frames of the corrected beats on the new sheets of the film. A chapter with no
+   correction is closed with the report and your look at the first sheet.
 4. A chapter whose report says PROBLEMS and was not corrected, or whose reviewer ended without a
    report (the usage limit of the API too), is yours: open the sheets of the film of that chapter,
-   and correct what is wrong. The same for a chapter that is open after its second reviewer.
+   and correct what is wrong.
+5. There is one round of review: you start no second reviewer. The second review is the choice of
+   the user. For the report (Step 7), make the list of the candidates: each beat that a reviewer
+   corrected, with its start and its end in the film (`script.md`) and what changed. Take one frame
+   of the film in the middle of each of those beats and save it in `out/review/` of the project, as
+   `<chapter>_<beat>_<mmss>.png`:
+
+       mkdir -p <project>/out/review
+       ffmpeg -v error -y -ss <start + duration / 2> -i <project>/out/<film>.mp4 -frames:v 1 <project>/out/review/<chapter>_<beat>_<mmss>.png
+
+   You do not open those frames. When the user asks for a second review of a chapter, start a
+   second reviewer for that chapter, once, with the beats of the list in its brief.
 
 In the report of Step 7, say that subagents verified the contact sheets, and where the sheets are
 (`build/sheets/` of the project). Copy the lines `notes for the report` of the builders into it.
@@ -114,8 +121,9 @@ not solved: none
   that comes from a figure, a choice made with a doubt. It is `none` when there is nothing.
 - `not solved` has what is left, with its cause. It is `none` when the chapter is clean.
 - The report of a reviewer has no line `check`, and has one line more: `fixed: d5 (the note was in
-  the band)`. One item for each correction, because the main agent counts them: three or more, or
-  a layout moved (`fixed: d5 layout moved ...`), and a second reviewer comes.
+  the band)`, and `fixed: d5 layout moved ...` when the correction moved a layout. One item for
+  each correction: the main agent puts each corrected beat in the list of the candidates for a
+  second review, that the report gives to the user.
 - The reader returns a text of a few lines, as its part says.
 
 ## The reader (Step 2)
