@@ -183,7 +183,65 @@ def test_lines_without_function_words_says_it_and_exits_with_two(tmp_path, capsy
     assert "cannot be predicted" in capsys.readouterr().out
 
 
-# ------------------------------------------------------------- sheet --moments
+# ------------------------------------------------------------- contact sheets
+
+@pytest.mark.parametrize("film, moments", [(False, False), (True, False), (True, True)])
+def test_sheet_removes_only_surplus_sheets_after_success(tmp_path, monkeypatch, film, moments):
+    root = a_project(tmp_path)
+    timing = root / "build" / "timing" / "l"
+    timing.mkdir(parents=True)
+    beats = [[f"a{number}", number * 3.0, (number + 1) * 3.0] for number in range(10)]
+    timeline = timing / "ch01.json"
+    timeline.write_text(json.dumps({"beats": beats}), encoding="utf-8")
+    (timing / "ch02.json").write_text('{"beats": []}', encoding="utf-8")
+    if film:
+        film_folder = root / "out"
+        film_folder.mkdir()
+        video = film_folder / f"{cli.video_config.load(root).out}_480p.mp4"
+        chapters = [{"start": 0.0}, {"start": 30.0}]
+        (film_folder / "film.json").write_text(json.dumps({"file": video.name, "chapters": chapters}), encoding="utf-8")
+    else:
+        video = root / "build" / "media" / "l" / "ch01" / "videos" / "ch01.mp4"
+        video.parent.mkdir(parents=True)
+    video.touch()
+
+    sheets = root / "build" / "sheets" / ("l-film" if film else "l")
+    prefix = "ch01_m_" if moments else "ch01_"
+    first, second = (sheets / f"{prefix}{number:02d}.png" for number in (1, 2))
+    fail_montage = False
+
+    def run_media_tool(command, *, check):
+        target = Path(command[-1])
+        if fail_montage and command[0] == "magick" and target.name == second.name:
+            raise subprocess.CalledProcessError(1, command)
+        target.write_bytes(b"failed run" if fail_montage else b"sheet")
+
+    monkeypatch.setattr(cli.subprocess, "run", run_media_tool)
+    args = SimpleNamespace(root=root, quality="l", film=film, scenes=["ch01"], moments=moments)
+    cli.cmd_sheet(args)
+    assert first.is_file() and second.is_file()
+
+    other_mode = "ch01_02.png" if moments else "ch01_m_02.png"
+    neighbors = [sheets / name for name in (other_mode, "ch02_02.png", f"{prefix}002.png", "ch01_notes.png")]
+    other_quality = sheets.with_name("h-film" if film else "h") / second.name
+    other_quality.parent.mkdir()
+    neighbors.append(other_quality)
+    for path in neighbors:
+        path.write_bytes(b"keep")
+
+    timeline.write_text(json.dumps({"beats": beats[:1]}), encoding="utf-8")
+    video.touch()
+    cli.cmd_sheet(args)
+    assert list(sheets.glob(f"{prefix}[0-9][0-9].png")) == [first]
+    assert all(path.read_bytes() == b"keep" for path in neighbors)
+
+    timeline.write_text(json.dumps({"beats": beats}), encoding="utf-8")
+    video.touch()
+    fail_montage = True
+    with pytest.raises(subprocess.CalledProcessError):
+        cli.cmd_sheet(args)
+    assert first.read_bytes() == b"sheet"
+    assert not second.exists()
 
 def test_sheet_with_moments_on_a_small_fake_video(tmp_path, capsys):
     root = a_project(tmp_path)
