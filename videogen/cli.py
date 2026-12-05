@@ -423,22 +423,33 @@ def cmd_sheet(args):
                 wanted += [(key, base + start + 0.4), (key, base + (start + end) / 2), (key, base + max(0.0, end - 0.3))]
             else:
                 wanted.append((key, max(0.0, base + end - 0.3)))
-        with tempfile.TemporaryDirectory() as tmp:
+        prefix = f"{scene}_m_" if args.moments else f"{scene}_"
+        # Write the whole set before replacing any previous sheets for this scene.
+        with tempfile.TemporaryDirectory(dir=out) as folder:
+            tmp = Path(folder)
             frames = []
             for key, stamp in wanted:
-                target = Path(tmp) / f"{key}_at_{stamp:05.1f}s.png"   # the label under the frame: key and time
+                target = tmp / f"{key}_at_{stamp:05.1f}s.png"   # the label under the frame: key and time
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{stamp:.3f}", "-i", str(videos[-1]), "-frames:v", "1", "-vf", f"scale={width}:-1", str(target)], check=True)
                 frames.append(target)
             sheets = []
             for index in range(0, len(frames), per_sheet):
                 number = index // per_sheet + 1
-                sheet = out / (f"{scene}_m_{number:02d}.png" if args.moments else f"{scene}_{number:02d}.png")
+                sheet = out / f"{prefix}{number:02d}.png"
                 subprocess.run(
                     ["magick", "montage", "-label", "%t", *map(str, frames[index:index + per_sheet]), "-tile", f"{columns}x",
-                     "-geometry", "+6+6", "-background", "#0b0f12", "-fill", "white", "-pointsize", "18", str(sheet)],
+                     "-geometry", "+6+6", "-background", "#0b0f12", "-fill", "white", "-pointsize", "18", str(tmp / sheet.name)],
                     check=True,
                 )
                 sheets.append(sheet)
+            for sheet in sheets:
+                (tmp / sheet.name).replace(sheet)
+
+        current = {sheet.name for sheet in sheets}
+        generated = re.compile(rf"{re.escape(prefix)}(?:0[1-9]|[1-9][0-9]+)\.png")
+        for previous in out.iterdir():
+            if previous.name not in current and generated.fullmatch(previous.name) and previous.is_file():
+                previous.unlink(missing_ok=True)
         for sheet in sheets:
             print(sheet)
 
