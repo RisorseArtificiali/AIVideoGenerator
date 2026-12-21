@@ -131,6 +131,8 @@ def main():
         agents = g["agents"]
         floor_cost = sum(0 for _ in ())  # the floor is sent at every request: computed per agent below
         print(f"\n== {band}: {agents:.0f} agents, {g['requests']:.0f} requests, {g['minutes']:.0f} minutes")
+        if not agents:
+            continue
         print(f"   context of the first request (the floor): {g['floor']/agents/1000:.0f} K per agent; "
               f"of the last request: {g['final']/agents/1000:.0f} K per agent")
         total_items = sum(v for k, v in g.items() if k.startswith("cost:"))

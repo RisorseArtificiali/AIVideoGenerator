@@ -192,4 +192,5 @@ def main():
                 print(f"     images read: {key[4:]}: {g[key]:.0f}")
 
 
-main()
+if __name__ == "__main__":
+    main()
