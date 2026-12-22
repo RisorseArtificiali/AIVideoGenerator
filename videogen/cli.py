@@ -279,7 +279,7 @@ _PUNCT = ".,;:!?"
 
 def _segmented(written: list[str], spoken: list[str]) -> list[int] | None:
     """Map the words of the voice service to the tokens of the script when the service gives
-    more words than the tokens and no rule is involved: a written path comes back in pieces
+    more words than the tokens: a written path comes back in pieces
     ("pom.xml" as "pom", ".", "xml"; "examples/" as "examples", "/"). The words are joined in
     order, and each token must be equal to the concatenation of its words; a punctuation at the
     end of the token is tolerated when the service gives it as a word of its own or drops it.
@@ -308,20 +308,22 @@ def subtitle_words(entry: dict) -> list[tuple[float, float, str]]:
     of `spoken_rules.py`: a rule can change one token in several words ("GPT-5.6" becomes
     "GPT 5 punto 6"), and the engine gives its own words, usually without the punctuation. A
     token of the script goes from its first word to its last one. When the words of the voice do
-    not correspond to the tokens, the subtitles show the words of the voice. Without a rule, the
+    not correspond to the tokens, the subtitles show the words of the voice. The
     service can also give a written path in pieces ("pom.xml" as "pom", ".", "xml"): then the
-    words are mapped to the tokens by segmentation (`_segmented`)."""
+    pieces are matched to the spoken tokens before mapping those tokens back to the script."""
     words = [(float(start), float(duration), word) for start, duration, word in entry.get("words", [])]
     written = (entry.get("text") or "").split()
     spoken = (entry.get("spoken") or "").split()
     if len(spoken) == len(words):
         origin = _origins(written, spoken)     # the voice read the text after the rules, one word for each token
-    elif written == spoken and len(written) == len(words):
-        origin = list(range(len(written)))     # no rule changed the tokens, and the voice gives one word for each
-    elif written == spoken and len(words) > len(written):
-        origin = _segmented(written, [word for _start, _duration, word in words])   # a path read in pieces, no rule
+    elif len(words) > len(spoken):
+        # The service can split a path even when another token was expanded by a speech rule.
+        origin = _segmented(spoken, [word for _start, _duration, word in words])
+        if origin is not None and written != spoken:
+            script = _origins(written, spoken)
+            origin = [script[i] for i in origin] if script is not None else None
     else:
-        origin = None                          # the engine gives other words: the subtitles show them
+        origin = None
     if origin is None:
         return words
     shown, index = [], 0

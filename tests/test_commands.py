@@ -81,6 +81,17 @@ def test_when_the_words_do_not_segment_the_subtitles_show_them(text, words):
     assert [word for _start, _duration, word in shown] == words
 
 
+def test_a_speech_rule_and_a_split_path_keep_script_tokens_and_timing():
+    words = [(i * 0.5, 0.25, word) for i, word in enumerate("One Ring uses . onering".split())]
+    shown = cli.subtitle_words({"text": "OneRing uses .onering.", "spoken": "One Ring uses .onering.", "words": words})
+    assert shown == [(0.0, 0.75, "OneRing"), (1.0, 0.25, "uses"), (1.5, 0.75, ".onering.")]
+
+
+def test_a_split_path_with_an_ambiguous_rule_keeps_service_words():
+    words = [(i * 0.5, 0.25, word) for i, word in enumerate("A B uses . onering".split())]
+    assert cli.subtitle_words({"text": "X Y uses .onering", "spoken": "A B uses .onering", "words": words}) == words
+
+
 def test_a_rule_of_spoken_rules_still_gives_the_token_to_its_words():
     words = [(0.0, 0.3, "GPT"), (0.3, 0.2, "5"), (0.5, 0.4, "punto"), (0.9, 0.2, "6"), (1.2, 0.2, "is"), (1.5, 0.3, "here")]
     shown = cli.subtitle_words({"text": "GPT-5.6 is here", "spoken": "GPT 5 punto 6 is here", "words": words})
